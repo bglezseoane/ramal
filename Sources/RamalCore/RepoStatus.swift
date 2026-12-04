@@ -8,6 +8,8 @@ public struct RepoStatus: Equatable, Sendable {
     public var detached = false
     /// `true` when the repo has no commits yet.
     public var initial = false
+    /// Hash of the checked-out commit; `nil` when there is none yet.
+    public var oid: String?
     public var upstream: String?
     public var ahead = 0
     public var behind = 0
@@ -28,6 +30,7 @@ public struct RepoStatus: Equatable, Sendable {
                 switch parts[0] {
                 case "branch.oid":
                     status.initial = value == "(initial)"
+                    status.oid = status.initial ? nil : value
                 case "branch.head":
                     if value == "(detached)" { status.detached = true } else { status.head = value }
                 case "branch.upstream":

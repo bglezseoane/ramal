@@ -46,6 +46,14 @@ public struct Repository: Hashable, Sendable {
         try await Git.run(["show", "--format=", "--stat", "--patch", hash, "--"], in: url)
     }
 
+    /// Number of commits reachable from a local branch and from no other
+    /// branch, local or remote: what deleting it would lose.
+    public func uniqueCommitCount(of branch: String) async throws -> Int {
+        let output = try await Git.run(
+            ["rev-list", "--count", "refs/heads/" + branch, "--not", "--exclude=" + branch, "--branches", "--remotes"], in: url)
+        return Int(output.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+    }
+
     public func gitDirectory() async throws -> URL {
         let path = try await Git.run(["rev-parse", "--absolute-git-dir"], in: url)
         return URL(fileURLWithPath: path.trimmingCharacters(in: .whitespacesAndNewlines))

@@ -51,6 +51,7 @@ import Testing
         #expect(GitOperation.pull.arguments == ["pull"])
         #expect(GitOperation.fastForward(local: "b", upstreamRef: "refs/remotes/origin/b").arguments
             == ["fetch", ".", "refs/remotes/origin/b:refs/heads/b"])
+        #expect(GitOperation.fastForwardHead(upstream: "origin/b").arguments == ["merge", "--ff-only", "origin/b"])
         #expect(GitOperation.push(refspec: "b", remote: "origin", setUpstream: true, force: false).arguments
             == ["push", "--set-upstream", "origin", "b"])
         #expect(GitOperation.push(refspec: "b:c", remote: "fork", setUpstream: false, force: true).arguments

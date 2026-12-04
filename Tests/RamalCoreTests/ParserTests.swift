@@ -19,6 +19,7 @@ import Testing
         #expect(status.head == "feature/sync")
         #expect(!status.detached)
         #expect(!status.initial)
+        #expect(status.oid == "1234567890abcdef")
         #expect(status.upstream == "origin/feature/sync")
         #expect(status.ahead == 2)
         #expect(status.behind == 5)
@@ -28,6 +29,7 @@ import Testing
     @Test func parsesRepoWithoutCommits() {
         let status = RepoStatus.parse("# branch.oid (initial)\n# branch.head main\n")
         #expect(status.initial)
+        #expect(status.oid == nil)
         #expect(status.head == "main")
         #expect(status.upstream == nil)
         #expect(status.changes == 0)

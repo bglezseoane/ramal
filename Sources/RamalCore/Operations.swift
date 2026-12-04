@@ -15,6 +15,8 @@ public enum GitOperation: Hashable, Sendable {
     /// Moves a branch that is not checked out up to its upstream, locally and
     /// only if that is a fast-forward.
     case fastForward(local: String, upstreamRef: String)
+    /// Moves the checked-out branch up to `upstream`, only if that is a fast-forward.
+    case fastForwardHead(upstream: String)
     /// `refspec` is `branch` or `local:remote`. Force is always with lease.
     case push(refspec: String, remote: String, setUpstream: Bool, force: Bool)
     case merge(String)
@@ -46,6 +48,8 @@ public enum GitOperation: Hashable, Sendable {
             return ["pull"]
         case .fastForward(let local, let upstreamRef):
             return ["fetch", ".", upstreamRef + ":refs/heads/" + local]
+        case .fastForwardHead(let upstream):
+            return ["merge", "--ff-only", upstream]
         case .push(let refspec, let remote, let setUpstream, let force):
             return ["push"] + (setUpstream ? ["--set-upstream"] : []) + (force ? ["--force-with-lease"] : []) + [remote, refspec]
         case .merge(let branch):

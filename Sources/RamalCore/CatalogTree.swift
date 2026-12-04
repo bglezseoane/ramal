@@ -8,6 +8,13 @@ public struct CatalogNode: Identifiable, Hashable, Sendable {
     public let repo: CatalogRepo?
     public let children: [CatalogNode]
 
+    public init(id: String, name: String, repo: CatalogRepo?, children: [CatalogNode]) {
+        self.id = id
+        self.name = name
+        self.repo = repo
+        self.children = children
+    }
+
     public var isGroup: Bool { repo == nil }
 
     /// Every repo at or below this node.

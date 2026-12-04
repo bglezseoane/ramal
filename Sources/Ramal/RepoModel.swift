@@ -1,0 +1,412 @@
+import AppKit
+import Observation
+import RamalCore
+import SwiftUI
+
+/// The patch of a commit, ready to draw.
+struct CommitDetail {
+    let commit: Commit
+    let text: AttributedString
+    let truncated: Bool
+}
+
+/// A question that needs a name typed in.
+enum Prompt: Identifiable {
+    case newBranch(from: String)
+    case rename(Branch)
+
+    var id: String {
+        switch self {
+        case .newBranch(let from): return "new:" + from
+        case .rename(let branch): return "rename:" + branch.ref
+        }
+    }
+}
+
+/// A destructive action waiting for a yes.
+struct Confirmation: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+    let action: String
+    let label: String
+    let operations: [GitOperation]
+}
+
+/// One branch dropped on another: merge or rebase?
+struct BranchDrop: Identifiable {
+    let source: Branch
+    let target: Branch
+    var id: String { source.ref + ">" + target.ref }
+}
+
+/// One open repository: its branches, history and the operations on them.
+@MainActor
+@Observable
+final class RepoModel {
+    static let pageSize = 400
+
+    let repo: CatalogRepo
+    let repository: Repository
+
+    private(set) var status: RepoStatus
+    private(set) var branches: [Branch]
+    private(set) var refsByHash: [String: [Branch]] = [:]
+    private(set) var remotes: [String] = []
+    private(set) var rows: [GraphRow] = []
+    private(set) var graphLanes = 1
+    private(set) var hasMore = false
+    private(set) var historyLoaded = false
+    private(set) var inProgress: InProgress?
+    private(set) var detail: CommitDetail?
+    /// Label of the operation running, if any.
+    private(set) var busy: String?
+    /// What git said when it refused, verbatim.
+    var error: String?
+
+    var selectedBranch: String? {
+        didSet { if selectedBranch != oldValue, onlySelectedBranch { Task { await reloadHistory() } } }
+    }
+    var onlySelectedBranch = false {
+        didSet { if onlySelectedBranch != oldValue { Task { await reloadHistory() } } }
+    }
+    var selectedCommit: String? {
+        didSet { if selectedCommit != oldValue { loadDetail() } }
+    }
+    var prompt: Prompt?
+    var confirmation: Confirmation?
+    var drop: BranchDrop?
+    /// Set to scroll the graph to a commit.
+    var scrollTarget: String?
+
+    @ObservationIgnored private weak var app: AppModel?
+    @ObservationIgnored private var layout = GraphLayout()
+    @ObservationIgnored private var historyKey = ""
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var loadingMore = false
+    @ObservationIgnored private var watcher: Watcher?
+
+    init(repo: CatalogRepo, url: URL, status: RepoStatus, branches: [Branch], app: AppModel) {
+        self.repo = repo
+        self.repository = Repository(url: url)
+        self.status = status
+        self.branches = branches
+        self.app = app
+        self.refsByHash = Dictionary(grouping: branches, by: \.hash)
+    }
+
+    var head: Branch? { branches.first(where: \.isHead) }
+    var localBranches: [Branch] { branches.filter { !$0.isRemote } }
+    var headName: String { status.head ?? (status.oid.map { "detached at " + $0.prefix(7) } ?? "no commits") }
+
+    /// Remote branches grouped by remote, in remote order.
+    var remoteGroups: [(remote: String, branches: [Branch])] {
+        Dictionary(grouping: branches.filter(\.isRemote), by: { $0.remote ?? "" })
+            .sorted { $0.key < $1.key }
+            .map { (remote: $0.key, branches: $0.value) }
+    }
+
+    func branch(_ ref: String?) -> Branch? {
+        guard let ref else { return nil }
+        return branches.first { $0.ref == ref }
+    }
+
+    // MARK: Loading
+
+    func load() async {
+        remotes = (try? await repository.remotes()) ?? []
+        await refresh()
+        if let directory = try? await repository.gitDirectory() {
+            watcher = Watcher(path: directory.path) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.busy == nil else { return }
+                    Task { await self.refresh() }
+                }
+            }
+        }
+    }
+
+    /// Reads status and branches again, and history if any tip moved.
+    func refresh() async {
+        do {
+            async let freshStatus = repository.status()
+            async let freshBranches = repository.branches()
+            let (status, branches) = try await (freshStatus, freshBranches)
+            let progress = await repository.inProgress()
+            if status != self.status { self.status = status }
+            if branches != self.branches {
+                self.branches = branches
+                refsByHash = Dictionary(grouping: branches, by: \.hash)
+            }
+            if progress != inProgress { inProgress = progress }
+            app?.update(repo.path, .ready(status, branches))
+
+            let key = branches.map { $0.ref + $0.hash }.joined(separator: " ") + (status.oid ?? "")
+            if key != historyKey || !historyLoaded {
+                historyKey = key
+                await reloadHistory()
+            }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private var historyRef: String? {
+        onlySelectedBranch ? selectedBranch : nil
+    }
+
+    func reloadHistory() async {
+        generation += 1
+        let current = generation
+        let commits = (try? await repository.commits(of: historyRef, limit: RepoModel.pageSize)) ?? []
+        guard current == generation else { return }
+        layout = GraphLayout()
+        rows = layout.append(commits)
+        graphLanes = min(rows.map(\.width).max() ?? 1, Theme.maxLanes)
+        hasMore = commits.count == RepoModel.pageSize
+        historyLoaded = true
+        if let selectedCommit, !rows.contains(where: { $0.id == selectedCommit }) {
+            self.selectedCommit = nil
+        }
+    }
+
+    func loadMore() async {
+        guard hasMore, !loadingMore else { return }
+        loadingMore = true
+        defer { loadingMore = false }
+        let current = generation
+        let commits = (try? await repository.commits(of: historyRef, skip: rows.count, limit: RepoModel.pageSize)) ?? []
+        guard current == generation else { return }
+        let more = layout.append(commits)
+        rows += more
+        graphLanes = min(max(graphLanes, more.map(\.width).max() ?? 1), Theme.maxLanes)
+        hasMore = commits.count == RepoModel.pageSize
+    }
+
+    private func loadDetail() {
+        guard let hash = selectedCommit, let commit = rows.first(where: { $0.id == hash })?.commit else {
+            detail = nil
+            return
+        }
+        Task {
+            let patch = (try? await repository.show(hash)) ?? ""
+            let (text, truncated) = await Task.detached { Patch.attributed(patch) }.value
+            if selectedCommit == hash {
+                detail = CommitDetail(commit: commit, text: text, truncated: truncated)
+            }
+        }
+    }
+
+    /// Selects a branch and shows its tip in the graph.
+    func reveal(_ branch: Branch) {
+        if rows.contains(where: { $0.id == branch.hash }) {
+            selectedCommit = branch.hash
+            scrollTarget = branch.hash
+        }
+    }
+
+    // MARK: Operations
+
+    /// Runs operations in order, stopping at the first one git refuses.
+    @discardableResult
+    func perform(_ operations: [GitOperation], label: String) async -> Bool {
+        guard busy == nil else { return false }
+        busy = label
+        error = nil
+        var succeeded = true
+        for operation in operations {
+            do {
+                try await repository.run(operation)
+            } catch {
+                self.error = error.localizedDescription
+                succeeded = false
+                break
+            }
+        }
+        busy = nil
+        await refresh()
+        return succeeded
+    }
+
+    func run(_ operations: [GitOperation], label: String) {
+        Task { await perform(operations, label: label) }
+    }
+
+    func fetch() {
+        run([.fetch], label: "Fetching")
+    }
+
+    func checkout(_ branch: Branch) {
+        if !branch.isRemote {
+            run([.checkout(branch.name)], label: "Checking out \(branch.name)")
+        } else if let local = localBranches.first(where: { $0.name == branch.remoteBranchName }) {
+            run([.checkout(local.name)], label: "Checking out \(local.name)")
+        } else {
+            run([.checkoutRemote(branch.name)], label: "Checking out \(branch.remoteBranchName)")
+        }
+    }
+
+    /// Pulls the checked-out branch, or fast-forwards another local branch.
+    func pull(_ branch: Branch? = nil) {
+        guard let branch = branch ?? head else {
+            error = "No branch is checked out."
+            return
+        }
+        if branch.isHead {
+            run([.pull], label: "Pulling \(branch.name)")
+        } else if let upstreamRef = branch.upstreamRef {
+            run([.fetch, .fastForward(local: branch.name, upstreamRef: upstreamRef)], label: "Pulling \(branch.name)")
+        } else {
+            error = "“\(branch.name)” has no upstream to pull from."
+        }
+    }
+
+    func push(_ branch: Branch? = nil) {
+        guard let branch = branch ?? head, let operation = pushOperation(branch, force: false) else { return }
+        run([operation], label: "Pushing \(branch.name)")
+    }
+
+    func confirmForcePush(_ branch: Branch) {
+        guard let operation = pushOperation(branch, force: true), let upstream = branch.upstream else { return }
+        let lost = branch.behind == 1 ? "1 commit" : "\(branch.behind) commits"
+        confirmation = Confirmation(
+            title: "Force push “\(branch.name)” to \(upstream)?",
+            message: branch.behind > 0
+                ? "This replaces \(upstream) with your branch. The \(lost) on \(upstream) that you do not have will be removed from it. If someone pushed since your last fetch, git refuses."
+                : "This replaces \(upstream) with your branch. If someone pushed since your last fetch, git refuses.",
+            action: "Force Push", label: "Force pushing \(branch.name)", operations: [operation])
+    }
+
+    private func pushOperation(_ branch: Branch, force: Bool) -> GitOperation? {
+        if let remote = branch.remote, branch.upstreamRef != nil, !branch.upstreamGone {
+            let refspec = branch.name == branch.remoteBranchName ? branch.name : branch.name + ":" + branch.remoteBranchName
+            return .push(refspec: refspec, remote: remote, setUpstream: false, force: force)
+        }
+        guard let remote = remotes.contains("origin") ? "origin" : remotes.first else {
+            error = "This repository has no remote to push to."
+            return nil
+        }
+        return .push(refspec: branch.name, remote: remote, setUpstream: true, force: force)
+    }
+
+    func merge(_ branch: Branch) {
+        run([.merge(branch.name)], label: "Merging \(branch.name)")
+    }
+
+    func rebase(onto branch: Branch) {
+        run([.rebase(onto: branch.name)], label: "Rebasing onto \(branch.name)")
+    }
+
+    func setUpstream(_ branch: Branch, to upstream: Branch) {
+        run([.setUpstream(branch: branch.name, upstream: upstream.name)], label: "Setting upstream")
+    }
+
+    func create(name: String, from: String, checkout: Bool) {
+        run([.create(name: name, from: from, checkout: checkout)], label: "Creating \(name)")
+    }
+
+    func rename(_ branch: Branch, to name: String) {
+        run([.rename(from: branch.name, to: name)], label: "Renaming \(branch.name)")
+    }
+
+    /// Deletes a branch. Asks first when that would lose commits, and always
+    /// for a branch on a remote.
+    func delete(_ branch: Branch) {
+        if branch.isRemote {
+            guard let remote = branch.remote else { return }
+            confirmation = Confirmation(
+                title: "Delete “\(branch.remoteBranchName)” from \(remote)?",
+                message: "This removes the branch from the remote for everyone who uses it. Commits that exist only there are lost.",
+                action: "Delete from \(remote)", label: "Deleting \(branch.name)",
+                operations: [.deleteRemote(remote: remote, branch: branch.remoteBranchName)])
+            return
+        }
+        Task {
+            let unique = (try? await repository.uniqueCommitCount(of: branch.name)) ?? 1
+            if unique == 0 {
+                await perform([.delete(branch.name, force: true)], label: "Deleting \(branch.name)")
+            } else {
+                let lost = unique == 1 ? "1 commit that exists" : "\(unique) commits that exist"
+                confirmation = Confirmation(
+                    title: "Delete “\(branch.name)”?",
+                    message: "It has \(lost) on no other branch, local or remote. Deleting it discards them.",
+                    action: "Delete Branch", label: "Deleting \(branch.name)",
+                    operations: [.delete(branch.name, force: true)])
+            }
+        }
+    }
+
+    // MARK: Drag and drop
+
+    func dropped(_ sourceRef: String, on target: Branch) {
+        guard let source = branch(sourceRef), source.ref != target.ref else { return }
+        drop = BranchDrop(source: source, target: target)
+    }
+
+    /// Merging needs the target checked out, so it must be a local branch.
+    func canMerge(_ drop: BranchDrop) -> Bool { !drop.target.isRemote }
+    /// Rebasing rewrites the source, so it must be a local branch.
+    func canRebase(_ drop: BranchDrop) -> Bool { !drop.source.isRemote }
+
+    func merge(_ drop: BranchDrop) {
+        let switching: [GitOperation] = drop.target.isHead ? [] : [.checkout(drop.target.name)]
+        run(switching + [.merge(drop.source.name)], label: "Merging \(drop.source.name) into \(drop.target.name)")
+    }
+
+    func rebase(_ drop: BranchDrop) {
+        let switching: [GitOperation] = drop.source.isHead ? [] : [.checkout(drop.source.name)]
+        run(switching + [.rebase(onto: drop.target.name)], label: "Rebasing \(drop.source.name) onto \(drop.target.name)")
+    }
+
+    // MARK: In progress
+
+    func abort() {
+        guard let inProgress else { return }
+        run([inProgress.abort], label: "Aborting")
+    }
+
+    func proceed() {
+        guard let inProgress else { return }
+        run([inProgress.proceed], label: "Continuing")
+    }
+
+    func openElsewhere() {
+        app?.open(repository.url)
+    }
+
+    func revealInFinder() {
+        app?.reveal(repository.url)
+    }
+
+    func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+enum Patch {
+    static let lineLimit = 3000
+
+    /// Colours a patch line by line. Long patches are cut at `lineLimit`.
+    static func attributed(_ patch: String) -> (AttributedString, Bool) {
+        let lines = patch.split(separator: "\n", omittingEmptySubsequences: false)
+        let truncated = lines.count > lineLimit
+        var result = AttributedString()
+        for line in lines.prefix(lineLimit) {
+            var piece = AttributedString(line + "\n")
+            if line.hasPrefix("diff --git") {
+                piece.inlinePresentationIntent = .stronglyEmphasized
+            } else if line.hasPrefix("@@") {
+                piece.foregroundColor = .purple
+            } else if line.hasPrefix("+++") || line.hasPrefix("---") || line.hasPrefix("index ") {
+                piece.foregroundColor = .secondary
+            } else if line.hasPrefix("+") {
+                piece.backgroundColor = Color.green.opacity(0.16)
+            } else if line.hasPrefix("-") {
+                piece.backgroundColor = Color.red.opacity(0.16)
+            }
+            result += piece
+        }
+        return (result, truncated)
+    }
+}

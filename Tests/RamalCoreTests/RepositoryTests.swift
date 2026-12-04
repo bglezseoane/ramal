@@ -129,6 +129,27 @@ final class Sandbox {
         #expect(try await box.branch("wip") == nil)
     }
 
+    @Test func countsCommitsThatExistOnlyOnABranch() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        try await box.repo.run(.create(name: "wip", from: "main", checkout: true))
+        #expect(try await box.repo.uniqueCommitCount(of: "wip") == 0)
+        try await box.commit("one", file: "1.txt")
+        try await box.commit("two", file: "2.txt")
+        #expect(try await box.repo.uniqueCommitCount(of: "wip") == 2)
+        try await box.repo.run(.push(refspec: "wip", remote: "origin", setUpstream: true, force: false))
+        #expect(try await box.repo.uniqueCommitCount(of: "wip") == 0)
+    }
+
+    @Test func fastForwardsTheCheckedOutBranch() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        try await box.commitOnRemote("theirs")
+        try await box.repo.run(.fetch)
+        try await box.repo.run(.fastForwardHead(upstream: "origin/main"))
+        #expect(try await box.branch("main")?.behind == 0)
+    }
+
     @Test func refusalCarriesGitsOwnMessage() async throws {
         let box = try await Sandbox()
         try await box.seed()
