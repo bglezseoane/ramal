@@ -1,0 +1,97 @@
+import Foundation
+
+/// A command that exited with a non-zero status. `message` is what the
+/// command itself printed, unchanged.
+public struct GitError: Error, LocalizedError, Sendable {
+    public let command: String
+    public let message: String
+    public let status: Int32
+
+    public var errorDescription: String? { message.isEmpty ? "\(command) failed (\(status))" : message }
+}
+
+public enum Subprocess {
+    /// Extra directories appended to `PATH`: an app launched from Finder gets
+    /// a minimal one, and hooks or helpers often live in these.
+    static let extraPath = ["/usr/local/bin", "/opt/homebrew/bin"]
+
+    /// Runs a process to completion and returns its standard output.
+    public static func run(
+        _ executable: String, _ arguments: [String], in directory: URL?, environment extra: [String: String] = [:]
+    ) async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result { try runSync(executable, arguments, in: directory, environment: extra) })
+            }
+        }
+    }
+
+    static func runSync(
+        _ executable: String, _ arguments: [String], in directory: URL?, environment extra: [String: String]
+    ) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        process.currentDirectoryURL = directory
+
+        var environment = ProcessInfo.processInfo.environment
+        let path = (environment["PATH"] ?? "/usr/bin:/bin").split(separator: ":").map(String.init)
+        environment["PATH"] = (path + extraPath.filter { !path.contains($0) }).joined(separator: ":")
+        environment.merge(extra) { _, new in new }
+        process.environment = environment
+
+        let output = Pipe(), errors = Pipe()
+        process.standardOutput = output
+        process.standardError = errors
+        process.standardInput = FileHandle.nullDevice
+        try process.run()
+
+        // Drain both pipes at once so a chatty stderr cannot block the child.
+        var errorData = Data()
+        let group = DispatchGroup()
+        group.enter()
+        DispatchQueue.global().async {
+            errorData = errors.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+        let outputData = output.fileHandleForReading.readDataToEndOfFile()
+        group.wait()
+        process.waitUntilExit()
+
+        let stdout = String(decoding: outputData, as: UTF8.self)
+        guard process.terminationStatus == 0 else {
+            let stderr = String(decoding: errorData, as: UTF8.self)
+            let message = [stdout, stderr]
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
+            let command = ([URL(fileURLWithPath: executable).lastPathComponent] + arguments.prefix(2)).joined(separator: " ")
+            throw GitError(command: command, message: message, status: process.terminationStatus)
+        }
+        return stdout
+    }
+}
+
+public enum Git {
+    /// Options that make output stable and keep git from ever waiting for input.
+    static let baseArguments = ["git", "-c", "color.ui=never", "-c", "core.quotepath=false"]
+    static let environment = [
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_EDITOR": "true",
+        "GIT_OPTIONAL_LOCKS": "0",
+    ]
+
+    /// Runs the user's `git` in `directory` and returns its standard output.
+    @discardableResult
+    public static func run(_ arguments: [String], in directory: URL?) async throws -> String {
+        try await Subprocess.run("/usr/bin/env", baseArguments + arguments, in: directory, environment: environment)
+    }
+}
+
+public enum Shell {
+    /// Runs a command line through the user's login shell.
+    @discardableResult
+    public static func run(_ command: String, in directory: URL) async throws -> String {
+        try await Subprocess.run("/bin/zsh", ["-lc", command], in: directory)
+    }
+}

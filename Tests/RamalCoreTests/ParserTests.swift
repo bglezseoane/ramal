@@ -1,0 +1,131 @@
+import Foundation
+import Testing
+@testable import RamalCore
+
+@Suite struct RepoStatusTests {
+    @Test func parsesBranchWithUpstreamAndChanges() {
+        let output = """
+            # branch.oid 1234567890abcdef
+            # branch.head feature/sync
+            # branch.upstream origin/feature/sync
+            # branch.ab +2 -5
+            1 .M N... 100644 100644 100644 aaa bbb file.txt
+            2 R. N... 100644 100644 100644 aaa bbb R100 new.txt\told.txt
+            u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.txt
+            ? untracked.txt
+            ! ignored.txt
+            """
+        let status = RepoStatus.parse(output)
+        #expect(status.head == "feature/sync")
+        #expect(!status.detached)
+        #expect(!status.initial)
+        #expect(status.upstream == "origin/feature/sync")
+        #expect(status.ahead == 2)
+        #expect(status.behind == 5)
+        #expect(status.changes == 4)
+    }
+
+    @Test func parsesRepoWithoutCommits() {
+        let status = RepoStatus.parse("# branch.oid (initial)\n# branch.head main\n")
+        #expect(status.initial)
+        #expect(status.head == "main")
+        #expect(status.upstream == nil)
+        #expect(status.changes == 0)
+    }
+
+    @Test func parsesDetachedHead() {
+        let status = RepoStatus.parse("# branch.oid abc\n# branch.head (detached)\n")
+        #expect(status.detached)
+        #expect(status.head == nil)
+    }
+
+    @Test func emptyOutputIsCleanAndUnknown() {
+        #expect(RepoStatus.parse("") == RepoStatus())
+    }
+}
+
+@Suite struct BranchesTests {
+    func line(_ fields: String...) -> String { fields.joined(separator: "\u{1f}") }
+
+    @Test func parsesTrackingStates() {
+        let output = [
+            line("refs/heads/main", "aaa", "*", "refs/remotes/origin/main", "[ahead 2, behind 5]", "1700000000", "Subject one"),
+            line("refs/heads/only-ahead", "bbb", " ", "refs/remotes/origin/only-ahead", "[ahead 3]", "1700000001", "s"),
+            line("refs/heads/only-behind", "ccc", " ", "refs/remotes/origin/only-behind", "[behind 7]", "1700000002", "s"),
+            line("refs/heads/gone", "ddd", " ", "refs/remotes/origin/gone", "[gone]", "1700000003", "s"),
+            line("refs/heads/local-only", "eee", " ", "", "", "1700000004", "s"),
+        ].joined(separator: "\n")
+        let branches = Branches.parse(output)
+        #expect(branches.count == 5)
+
+        let main = branches[0]
+        #expect(main.name == "main")
+        #expect(main.isHead)
+        #expect(!main.isRemote)
+        #expect(main.hash == "aaa")
+        #expect(main.upstream == "origin/main")
+        #expect(main.ahead == 2)
+        #expect(main.behind == 5)
+        #expect(!main.upstreamGone)
+        #expect(main.date == Date(timeIntervalSince1970: 1_700_000_000))
+        #expect(main.subject == "Subject one")
+
+        #expect((branches[1].ahead, branches[1].behind) == (3, 0))
+        #expect((branches[2].ahead, branches[2].behind) == (0, 7))
+        #expect(branches[3].upstreamGone)
+        #expect(branches[3].upstream == "origin/gone")
+        #expect(branches[4].upstream == nil)
+        #expect(!branches[4].isHead)
+    }
+
+    @Test func parsesSlashedNamesAndOtherRemotes() {
+        let output = [
+            line("refs/heads/feature/a/b", "aaa", " ", "refs/remotes/upstream/dev/x", "", "1", "s"),
+            line("refs/remotes/upstream/dev/x", "bbb", " ", "", "", "1", "s"),
+        ].joined(separator: "\n")
+        let branches = Branches.parse(output)
+        #expect(branches[0].name == "feature/a/b")
+        #expect(branches[0].remote == "upstream")
+        #expect(branches[0].remoteBranchName == "dev/x")
+        #expect(branches[1].isRemote)
+        #expect(branches[1].name == "upstream/dev/x")
+        #expect(branches[1].remote == "upstream")
+        #expect(branches[1].remoteBranchName == "dev/x")
+    }
+
+    @Test func localBranchWithoutUpstreamUsesOwnNameOnRemote() {
+        let branch = Branch(ref: "refs/heads/topic")
+        #expect(branch.remote == nil)
+        #expect(branch.remoteBranchName == "topic")
+    }
+
+    @Test func skipsRemoteHeadPointerAndMalformedLines() {
+        let output = [
+            line("refs/remotes/origin/HEAD", "aaa", " ", "", "", "1", "s"),
+            "garbage",
+            line("refs/remotes/origin/main", "aaa", " ", "", "", "1", "s"),
+        ].joined(separator: "\n")
+        #expect(Branches.parse(output).map(\.name) == ["origin/main"])
+    }
+}
+
+@Suite struct CommitsTests {
+    @Test func parsesRecords() {
+        let output = "h1\u{1f}p1 p2\u{1f}Ann\u{1f}1700000000\u{1f}Merge; with: odd | chars\u{1e}\n"
+            + "h2\u{1f}\u{1f}Bob\u{1f}1600000000\u{1f}\u{1e}\n"
+        let commits = Commits.parse(output)
+        #expect(commits.count == 2)
+        #expect(commits[0].hash == "h1")
+        #expect(commits[0].parents == ["p1", "p2"])
+        #expect(commits[0].author == "Ann")
+        #expect(commits[0].date == Date(timeIntervalSince1970: 1_700_000_000))
+        #expect(commits[0].subject == "Merge; with: odd | chars")
+        #expect(commits[1].parents.isEmpty)
+        #expect(commits[1].subject == "")
+    }
+
+    @Test func emptyOutputHasNoCommits() {
+        #expect(Commits.parse("").isEmpty)
+        #expect(Commits.parse("\n").isEmpty)
+    }
+}

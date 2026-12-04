@@ -1,0 +1,366 @@
+import Foundation
+import Testing
+@testable import RamalCore
+
+/// A scratch folder with a bare "remote" and a clone of it, removed on deinit.
+final class Sandbox {
+    let root: URL
+    let remote: URL
+    let work: URL
+    var repo: Repository { Repository(url: work) }
+
+    init() async throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("ramal-tests-" + UUID().uuidString)
+        remote = root.appendingPathComponent("remote.git")
+        work = root.appendingPathComponent("work")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try await Git.run(["init", "--bare", "-b", "main", remote.path], in: root)
+        try await Git.run(["init", "-b", "main", work.path], in: root)
+        try await configure(work)
+        try await Git.run(["remote", "add", "origin", remote.path], in: work)
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    func configure(_ directory: URL) async throws {
+        for (key, value) in [("user.name", "Test"), ("user.email", "test@example.com"), ("commit.gpgsign", "false")] {
+            try await Git.run(["config", key, value], in: directory)
+        }
+    }
+
+    /// Writes `file` and commits it.
+    func commit(_ message: String, file: String = "file.txt", content: String? = nil, in directory: URL? = nil) async throws {
+        let directory = directory ?? work
+        try (content ?? message).write(to: directory.appendingPathComponent(file), atomically: true, encoding: .utf8)
+        try await Git.run(["add", "-A"], in: directory)
+        try await Git.run(["commit", "-m", message], in: directory)
+    }
+
+    /// First commit on `main`, pushed with upstream set.
+    func seed() async throws {
+        try await commit("initial")
+        try await repo.run(.push(refspec: "main", remote: "origin", setUpstream: true, force: false))
+    }
+
+    /// Adds a commit to `branch` on the remote through a second clone.
+    func commitOnRemote(_ message: String, branch: String = "main") async throws {
+        let other = root.appendingPathComponent("other-" + UUID().uuidString)
+        try await Repository.clone(url: remote.path, to: other)
+        try await configure(other)
+        try await Git.run(["switch", branch], in: other)
+        try await commit(message, file: "remote-\(message).txt", in: other)
+        try await Git.run(["push", "origin", branch], in: other)
+    }
+
+    func branch(_ name: String) async throws -> Branch? {
+        try await repo.branches().first { $0.name == name }
+    }
+}
+
+@Suite struct RepositoryTests {
+    @Test func emptyRepoLoadsWithoutCommits() async throws {
+        let box = try await Sandbox()
+        let status = try await box.repo.status()
+        #expect(status.initial)
+        #expect(status.head == "main")
+        #expect(try await box.repo.branches().isEmpty)
+        #expect(try await box.repo.commits(limit: 10).isEmpty)
+        #expect(await box.repo.inProgress() == nil)
+        #expect(Repository.exists(at: box.work))
+        #expect(!Repository.exists(at: box.root))
+    }
+
+    @Test func pushSetsUpstreamAndTracksAheadBehind() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        var main = try #require(try await box.branch("main"))
+        #expect(main.isHead)
+        #expect(main.upstream == "origin/main")
+        #expect(main.remote == "origin")
+        #expect((main.ahead, main.behind) == (0, 0))
+
+        try await box.commit("local work")
+        try await box.commitOnRemote("theirs")
+        try await box.repo.run(.fetch)
+        main = try #require(try await box.branch("main"))
+        #expect((main.ahead, main.behind) == (1, 1))
+        let status = try await box.repo.status()
+        #expect((status.ahead, status.behind) == (1, 1))
+        #expect(try await box.repo.remotes() == ["origin"])
+    }
+
+    @Test func createsSwitchesRenamesAndDeletesBranches() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+
+        try await box.repo.run(.create(name: "feature/a", from: "main", checkout: false))
+        #expect(try await box.repo.status().head == "main")
+        #expect(try await box.branch("feature/a")?.upstream == nil)
+
+        try await box.repo.run(.checkout("feature/a"))
+        #expect(try await box.repo.status().head == "feature/a")
+
+        try await box.repo.run(.rename(from: "feature/a", to: "feature/b"))
+        #expect(try await box.branch("feature/a") == nil)
+        #expect(try await box.branch("feature/b")?.isHead == true)
+
+        try await box.repo.run(.create(name: "topic", from: "origin/main", checkout: true))
+        #expect(try await box.repo.status().head == "topic")
+        #expect(try await box.branch("topic")?.upstream == nil)
+
+        try await box.repo.run(.checkout("main"))
+        try await box.repo.run(.delete("topic", force: false))
+        #expect(try await box.branch("topic") == nil)
+    }
+
+    @Test func safeDeleteRefusesUnmergedWorkAndForceRemovesIt() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        try await box.repo.run(.create(name: "wip", from: "main", checkout: true))
+        try await box.commit("unmerged")
+        try await box.repo.run(.checkout("main"))
+
+        await #expect(throws: GitError.self) { try await box.repo.run(.delete("wip", force: false)) }
+        #expect(try await box.branch("wip") != nil)
+
+        try await box.repo.run(.delete("wip", force: true))
+        #expect(try await box.branch("wip") == nil)
+    }
+
+    @Test func refusalCarriesGitsOwnMessage() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        do {
+            try await box.repo.run(.checkout("does-not-exist"))
+            Issue.record("expected a refusal")
+        } catch let error as GitError {
+            #expect(error.message.contains("does-not-exist"))
+            #expect(error.status != 0)
+        }
+    }
+
+    @Test func checksOutRemoteBranchAsTrackingBranch() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        try await box.repo.run(.create(name: "shared", from: "main", checkout: false))
+        try await box.repo.run(.push(refspec: "shared", remote: "origin", setUpstream: false, force: false))
+        try await box.repo.run(.delete("shared", force: true))
+
+        try await box.repo.run(.checkoutRemote("origin/shared"))
+        let shared = try #require(try await box.branch("shared"))
+        #expect(shared.isHead)
+        #expect(shared.upstream == "origin/shared")
+    }
+
+    @Test func setsUpstreamAndDetectsGoneUpstreamAfterRemoteDelete() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        try await box.repo.run(.create(name: "temp", from: "main", checkout: false))
+        try await box.repo.run(.push(refspec: "temp", remote: "origin", setUpstream: false, force: false))
+        #expect(try await box.branch("temp")?.upstream == nil)
+
+        try await box.repo.run(.setUpstream(branch: "temp", upstream: "origin/temp"))
+        #expect(try await box.branch("temp")?.upstream == "origin/temp")
+
+        try await box.repo.run(.deleteRemote(remote: "origin", branch: "temp"))
+        let temp = try #require(try await box.branch("temp"))
+        #expect(temp.upstreamGone)
+        #expect(try await box.branch("origin/temp") == nil)
+        #expect(Attention.states(for: temp, status: try await box.repo.status()) == [.upstreamGone])
+    }
+
+    @Test func fastForwardsABranchThatIsNotCheckedOut() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        try await box.repo.run(.create(name: "elsewhere", from: "main", checkout: true))
+        try await box.commitOnRemote("theirs")
+        try await box.repo.run(.fetch)
+
+        let before = try #require(try await box.branch("main"))
+        #expect(before.behind == 1)
+        try await box.repo.run(.fastForward(local: "main", upstreamRef: try #require(before.upstreamRef)))
+        let after = try #require(try await box.branch("main"))
+        #expect((after.ahead, after.behind) == (0, 0))
+        #expect(try await box.repo.status().head == "elsewhere")
+    }
+
+    @Test func fastForwardRefusesDivergedBranch() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        try await box.commit("local work")
+        try await box.repo.run(.create(name: "elsewhere", from: "main", checkout: true))
+        try await box.commitOnRemote("theirs")
+        try await box.repo.run(.fetch)
+
+        let main = try #require(try await box.branch("main"))
+        await #expect(throws: GitError.self) {
+            try await box.repo.run(.fastForward(local: "main", upstreamRef: try #require(main.upstreamRef)))
+        }
+        #expect(try await box.branch("main")?.hash == main.hash)
+    }
+
+    @Test func pullBringsRemoteCommits() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        try await box.commitOnRemote("theirs")
+        try await box.repo.run(.pull)
+        #expect(try await box.repo.commits(limit: 10).map(\.subject) == ["theirs", "initial"])
+    }
+
+    @Test func forcePushWithLeaseRewritesRemoteBranch() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        try await box.commit("to be amended")
+        try await box.repo.run(.push(refspec: "main", remote: "origin", setUpstream: false, force: false))
+        try await Git.run(["commit", "--amend", "-m", "amended"], in: box.work)
+
+        await #expect(throws: GitError.self) {
+            try await box.repo.run(.push(refspec: "main", remote: "origin", setUpstream: false, force: false))
+        }
+        try await box.repo.run(.push(refspec: "main", remote: "origin", setUpstream: false, force: true))
+        let main = try #require(try await box.branch("main"))
+        #expect((main.ahead, main.behind) == (0, 0))
+    }
+
+    @Test func mergeConflictIsReportedAndCanBeAborted() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        try await box.repo.run(.create(name: "other", from: "main", checkout: true))
+        try await box.commit("theirs", content: "theirs")
+        try await box.repo.run(.checkout("main"))
+        try await box.commit("ours", content: "ours")
+
+        await #expect(throws: GitError.self) { try await box.repo.run(.merge("other")) }
+        #expect(await box.repo.inProgress() == .merge)
+        #expect(try await box.repo.status().changes == 1)
+
+        try await box.repo.run(.abortMerge)
+        #expect(await box.repo.inProgress() == nil)
+        #expect(try await box.repo.status().changes == 0)
+    }
+
+    @Test func mergeContinuesAfterResolvingWithoutOpeningAnEditor() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        try await box.repo.run(.create(name: "other", from: "main", checkout: true))
+        try await box.commit("theirs", content: "theirs")
+        try await box.repo.run(.checkout("main"))
+        try await box.commit("ours", content: "ours")
+        _ = try? await box.repo.run(.merge("other"))
+
+        try "resolved".write(to: box.work.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+        try await Git.run(["add", "-A"], in: box.work)
+        try await box.repo.run(.continueMerge)
+        #expect(await box.repo.inProgress() == nil)
+        #expect(try await box.repo.commits(limit: 1).first?.parents.count == 2)
+    }
+
+    @Test func rebaseConflictIsReportedAndCanBeAborted() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        try await box.repo.run(.create(name: "other", from: "main", checkout: true))
+        try await box.commit("theirs", content: "theirs")
+        try await box.repo.run(.checkout("main"))
+        try await box.commit("ours", content: "ours")
+        try await box.repo.run(.checkout("other"))
+
+        await #expect(throws: GitError.self) { try await box.repo.run(.rebase(onto: "main")) }
+        #expect(await box.repo.inProgress() == .rebase)
+        try await box.repo.run(.abortRebase)
+        #expect(await box.repo.inProgress() == nil)
+        #expect(try await box.repo.status().head == "other")
+    }
+
+    @Test func cleanMergeAndRebaseSucceed() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        try await box.repo.run(.create(name: "feature", from: "main", checkout: true))
+        try await box.commit("feature work", file: "feature.txt")
+        try await box.repo.run(.checkout("main"))
+        try await box.commit("main work", file: "main.txt")
+
+        try await box.repo.run(.checkout("feature"))
+        try await box.repo.run(.rebase(onto: "main"))
+        #expect(try await box.repo.commits(of: "feature", limit: 5).map(\.subject) == ["feature work", "main work", "initial"])
+
+        try await box.repo.run(.checkout("main"))
+        try await box.repo.run(.merge("feature"))
+        #expect(try await box.branch("main")?.hash == (try await box.branch("feature")?.hash))
+    }
+
+    @Test func detachedHeadStillLoads() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        let hash = try #require(try await box.branch("main")).hash
+        try await Git.run(["switch", "--detach", hash], in: box.work)
+        let status = try await box.repo.status()
+        #expect(status.detached)
+        #expect(status.head == nil)
+        #expect(try await box.repo.branches().allSatisfy { !$0.isHead })
+        #expect(try await box.repo.commits(limit: 5).count == 1)
+    }
+
+    @Test func historyPagesAndCoversAllBranches() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        try await box.repo.run(.create(name: "side", from: "main", checkout: true))
+        try await box.commit("side work", file: "side.txt")
+        try await box.repo.run(.checkout("main"))
+
+        let all = try await box.repo.commits(limit: 10)
+        #expect(Set(all.map(\.subject)) == ["side work", "initial"])
+        #expect(try await box.repo.commits(of: "main", limit: 10).map(\.subject) == ["initial"])
+        #expect(try await box.repo.commits(skip: 1, limit: 10).count == 1)
+        #expect(try await box.repo.commits(skip: 2, limit: 10).isEmpty)
+
+        let rows = { var layout = GraphLayout(); return layout.append(all) }()
+        #expect(rows.count == 2)
+    }
+
+    @Test func showReturnsThePatch() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        let hash = try #require(try await box.branch("main")).hash
+        let patch = try await box.repo.show(hash)
+        #expect(patch.contains("file.txt"))
+        #expect(patch.contains("+initial"))
+    }
+
+    @Test func unicodeBranchNamesRoundTrip() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        try await box.repo.run(.create(name: "función/ñ", from: "main", checkout: true))
+        #expect(try await box.repo.status().head == "función/ñ")
+        #expect(try await box.branch("función/ñ")?.isHead == true)
+    }
+
+    @Test func cloneCreatesParentFoldersAndFailsCleanlyOnBadURL() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        let destination = box.root.appendingPathComponent("deep/nested/clone.git")
+        try await Repository.clone(url: box.remote.path, to: destination)
+        #expect(Repository.exists(at: destination))
+        #expect(try await Repository(url: destination).status().head == "main")
+
+        await #expect(throws: GitError.self) {
+            try await Repository.clone(url: box.root.appendingPathComponent("nope").path, to: box.root.appendingPathComponent("x"))
+        }
+    }
+
+    @Test func shellRunsPostCloneCommandInTheClone() async throws {
+        let box = try await Sandbox()
+        let command = Template.render("printf %s {NAME} > marker.txt", values: ["NAME": "it's here"])
+        try await Shell.run(command, in: box.work)
+        let marker = try String(contentsOf: box.work.appendingPathComponent("marker.txt"), encoding: .utf8)
+        #expect(marker == "it's here")
+    }
+
+    @Test func folderThatIsNotARepoFailsWithAnError() async throws {
+        let box = try await Sandbox()
+        let plain = box.root.appendingPathComponent("plain")
+        try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+        #expect(!Repository.exists(at: plain))
+    }
+}
