@@ -41,8 +41,9 @@ import Testing
         #expect(GitOperation.checkout("b").arguments == ["switch", "b"])
         #expect(GitOperation.checkoutRemote("origin/b").arguments == ["switch", "--track", "origin/b"])
         #expect(GitOperation.create(name: "n", from: "main", checkout: true).arguments == ["switch", "--no-track", "-c", "n", "main"])
-        #expect(GitOperation.create(name: "n", from: "abc123", checkout: false).arguments == ["branch", "--no-track", "n", "abc123"])
-        #expect(GitOperation.rename(from: "a", to: "b").arguments == ["branch", "-m", "a", "b"])
+        #expect(GitOperation.create(name: "n", from: "abc123", checkout: false).arguments
+            == ["branch", "--no-track", "--end-of-options", "n", "abc123"])
+        #expect(GitOperation.rename(from: "a", to: "b").arguments == ["branch", "-m", "--end-of-options", "a", "b"])
         #expect(GitOperation.delete("b", force: false).arguments == ["branch", "-d", "b"])
         #expect(GitOperation.delete("b", force: true).arguments == ["branch", "-D", "b"])
         #expect(GitOperation.deleteRemote(remote: "origin", branch: "b").arguments == ["push", "origin", "--delete", "b"])
@@ -56,6 +57,10 @@ import Testing
             == ["push", "--set-upstream", "origin", "b"])
         #expect(GitOperation.push(refspec: "b:c", remote: "fork", setUpstream: false, force: true).arguments
             == ["push", "--force-with-lease", "fork", "b:c"])
+        #expect(GitOperation.push(refspec: "b:c", remote: "fork", setUpstream: false, force: true, expected: "abc").arguments
+            == ["push", "--force-with-lease=refs/heads/c:abc", "fork", "b:c"])
+        #expect(GitOperation.push(refspec: "b", remote: "origin", setUpstream: false, force: true, expected: "abc").arguments
+            == ["push", "--force-with-lease=refs/heads/b:abc", "origin", "b"])
         #expect(GitOperation.merge("b").arguments == ["merge", "--no-edit", "b"])
         #expect(GitOperation.rebase(onto: "main").arguments == ["rebase", "main"])
         #expect(GitOperation.abortMerge.arguments == ["merge", "--abort"])
@@ -87,19 +92,22 @@ import Testing
 }
 
 @Suite struct TemplateTests {
-    @Test func substitutesAndQuotes() {
-        #expect(Template.render("tool -s {PROFILE}", values: ["PROFILE": "home"]) == "tool -s 'home'")
-        #expect(Template.render("{A}{B}", values: ["A": "x y", "B": "it's"]) == "'x y''it'\\''s'")
+    @Test func replacesPlaceholdersWithVariablesHoldingTheValues() {
+        let rendered = Template.render("tool -s {PROFILE} {A}{PROFILE}", values: ["PROFILE": "home", "A": "x y"])
+        #expect(rendered.command == "tool -s \"${RAMAL_VALUE_0}\" \"${RAMAL_VALUE_1}\"\"${RAMAL_VALUE_0}\"")
+        #expect(rendered.environment == ["RAMAL_VALUE_0": "home", "RAMAL_VALUE_1": "x y"])
     }
 
     @Test func leavesUnknownKeysAndStrayBraces() {
-        #expect(Template.render("echo {NOPE} {", values: ["A": "1"]) == "echo {NOPE} {")
-        #expect(Template.render("awk '{print}' {A}", values: ["A": "1"]) == "awk '{print}' '1'")
-        #expect(Template.render("", values: [:]) == "")
+        #expect(Template.render("echo {NOPE} {", values: ["A": "1"]).command == "echo {NOPE} {")
+        #expect(Template.render("awk '{print}' {A}", values: ["A": "1"]).command == "awk '{print}' \"${RAMAL_VALUE_0}\"")
+        #expect(Template.render("", values: [:]) == Template.Rendered(command: "", environment: [:]))
     }
 
-    @Test func valuesCannotInjectCommands() {
-        #expect(Template.render("echo {A}", values: ["A": "$(rm -rf /); `x`"]) == "echo '$(rm -rf /); `x`'")
+    @Test func valuesNeverBecomePartOfTheCommandText() {
+        let rendered = Template.render("echo \"{A}\" {A}", values: ["A": "$(rm -rf /); `x` \" '"])
+        #expect(!rendered.command.contains("rm"))
+        #expect(!rendered.command.contains("`"))
     }
 }
 

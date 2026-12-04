@@ -17,8 +17,10 @@ public enum GitOperation: Hashable, Sendable {
     case fastForward(local: String, upstreamRef: String)
     /// Moves the checked-out branch up to `upstream`, only if that is a fast-forward.
     case fastForwardHead(upstream: String)
-    /// `refspec` is `branch` or `local:remote`. Force is always with lease.
-    case push(refspec: String, remote: String, setUpstream: Bool, force: Bool)
+    /// `refspec` is `branch` or `local:remote`. Force is always with lease;
+    /// `expected` pins the lease to the remote commit the user agreed to
+    /// replace, so a fetch in between cannot make the lease pass.
+    case push(refspec: String, remote: String, setUpstream: Bool, force: Bool, expected: String? = nil)
     case merge(String)
     case rebase(onto: String)
     case abortMerge
@@ -33,9 +35,12 @@ public enum GitOperation: Hashable, Sendable {
         case .checkoutRemote(let branch):
             return ["switch", "--track", branch]
         case .create(let name, let from, let checkout):
-            return checkout ? ["switch", "--no-track", "-c", name, from] : ["branch", "--no-track", name, from]
+            // A typed name such as `-D` must never be read as an option.
+            return checkout
+                ? ["switch", "--no-track", "-c", name, from]
+                : ["branch", "--no-track", "--end-of-options", name, from]
         case .rename(let from, let to):
-            return ["branch", "-m", from, to]
+            return ["branch", "-m", "--end-of-options", from, to]
         case .delete(let branch, let force):
             return ["branch", force ? "-D" : "-d", branch]
         case .deleteRemote(let remote, let branch):
@@ -50,8 +55,13 @@ public enum GitOperation: Hashable, Sendable {
             return ["fetch", ".", upstreamRef + ":refs/heads/" + local]
         case .fastForwardHead(let upstream):
             return ["merge", "--ff-only", upstream]
-        case .push(let refspec, let remote, let setUpstream, let force):
-            return ["push"] + (setUpstream ? ["--set-upstream"] : []) + (force ? ["--force-with-lease"] : []) + [remote, refspec]
+        case .push(let refspec, let remote, let setUpstream, let force, let expected):
+            var lease: [String] = []
+            if force {
+                let remoteBranch = refspec.split(separator: ":", omittingEmptySubsequences: false).last.map(String.init) ?? refspec
+                lease = [expected.map { "--force-with-lease=refs/heads/\(remoteBranch):\($0)" } ?? "--force-with-lease"]
+            }
+            return ["push"] + (setUpstream ? ["--set-upstream"] : []) + lease + [remote, refspec]
         case .merge(let branch):
             return ["merge", "--no-edit", branch]
         case .rebase(let onto):

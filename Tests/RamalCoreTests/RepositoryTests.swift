@@ -372,10 +372,65 @@ final class Sandbox {
 
     @Test func shellRunsPostCloneCommandInTheClone() async throws {
         let box = try await Sandbox()
-        let command = Template.render("printf %s {NAME} > marker.txt", values: ["NAME": "it's here"])
-        try await Shell.run(command, in: box.work)
+        try await Shell.run(Template.render("printf %s {NAME} > marker.txt", values: ["NAME": "it's here"]), in: box.work)
         let marker = try String(contentsOf: box.work.appendingPathComponent("marker.txt"), encoding: .utf8)
         #expect(marker == "it's here")
+    }
+
+    @Test func templateValuesStayInertEvenInsideQuotes() async throws {
+        let box = try await Sandbox()
+        let value = "$(touch pwned) `touch pwned2` \" ' ;"
+        try await Shell.run(Template.render("printf %s \"{A}\" > marker.txt", values: ["A": value]), in: box.work)
+        let marker = try String(contentsOf: box.work.appendingPathComponent("marker.txt"), encoding: .utf8)
+        #expect(marker == value)
+        #expect(!FileManager.default.fileExists(atPath: box.work.appendingPathComponent("pwned").path))
+        #expect(!FileManager.default.fileExists(atPath: box.work.appendingPathComponent("pwned2").path))
+    }
+
+    @Test func optionLikeBranchNamesChangeNothing() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        try await box.repo.run(.create(name: "feature", from: "main", checkout: false))
+
+        await #expect(throws: GitError.self) { try await box.repo.run(.create(name: "-D", from: "feature", checkout: false)) }
+        await #expect(throws: GitError.self) { try await box.repo.run(.create(name: "-D", from: "feature", checkout: true)) }
+        await #expect(throws: GitError.self) { try await box.repo.run(.rename(from: "feature", to: "-D")) }
+        #expect(try await box.branch("feature") != nil)
+        #expect(try await box.repo.status().head == "main")
+    }
+
+    @Test func forcePushIsRefusedWhenTheRemoteMovedAfterConfirming() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        let confirmed = try #require(try await box.branch("origin/main")).hash
+        try await box.commit("mine")
+        try await box.commitOnRemote("theirs")
+        try await box.repo.run(.fetch)   // a fetch between confirming and pushing
+
+        await #expect(throws: GitError.self) {
+            try await box.repo.run(.push(refspec: "main", remote: "origin", setUpstream: false, force: true, expected: confirmed))
+        }
+        #expect(try await box.branch("origin/main")?.hash != confirmed)
+        let remoteLog = try await Git.run(["log", "--format=%s", "main"], in: box.remote)
+        #expect(remoteLog.contains("theirs"))
+    }
+
+    @Test func inheritedGitEnvironmentIsIgnored() {
+        let environment = Subprocess.environment(
+            base: ["PATH": "/usr/bin:/bin", "GIT_DIR": "/elsewhere", "GIT_WORK_TREE": "/w", "GIT_INDEX_FILE": "/i", "HOME": "/h"],
+            extra: ["GIT_TERMINAL_PROMPT": "0"])
+        #expect(environment["GIT_DIR"] == nil)
+        #expect(environment["GIT_WORK_TREE"] == nil)
+        #expect(environment["GIT_INDEX_FILE"] == nil)
+        #expect(environment["HOME"] == "/h")
+        #expect(environment["GIT_TERMINAL_PROMPT"] == "0")
+        // Finder gives a minimal PATH: the usual install locations come before the system git.
+        #expect(environment["PATH"] == "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin")
+    }
+
+    @Test func pathAlreadyListingInstallFoldersKeepsItsOrder() {
+        let path = "/opt/homebrew/bin:/usr/bin:/usr/local/bin"
+        #expect(Subprocess.environment(base: ["PATH": path], extra: [:])["PATH"] == path)
     }
 
     @Test func folderThatIsNotARepoFailsWithAnError() async throws {

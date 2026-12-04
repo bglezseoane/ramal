@@ -267,7 +267,10 @@ final class RepoModel {
     }
 
     func confirmForcePush(_ branch: Branch) {
-        guard let operation = pushOperation(branch, force: true), let upstream = branch.upstream else { return }
+        // Pin the lease to the remote commit shown now, the one being agreed to.
+        let expected = branch.upstreamRef.flatMap { self.branch($0)?.hash }
+        guard let upstream = branch.upstream, let expected,
+              let operation = pushOperation(branch, force: true, expected: expected) else { return }
         let lost = branch.behind == 1 ? "1 commit" : "\(branch.behind) commits"
         confirmation = Confirmation(
             title: "Force push “\(branch.name)” to \(upstream)?",
@@ -277,10 +280,10 @@ final class RepoModel {
             action: "Force Push", label: "Force pushing \(branch.name)", operations: [operation])
     }
 
-    private func pushOperation(_ branch: Branch, force: Bool) -> GitOperation? {
+    private func pushOperation(_ branch: Branch, force: Bool, expected: String? = nil) -> GitOperation? {
         if let remote = branch.remote, branch.upstreamRef != nil, !branch.upstreamGone {
             let refspec = branch.name == branch.remoteBranchName ? branch.name : branch.name + ":" + branch.remoteBranchName
-            return .push(refspec: refspec, remote: remote, setUpstream: false, force: force)
+            return .push(refspec: refspec, remote: remote, setUpstream: false, force: force, expected: expected)
         }
         guard let remote = remotes.contains("origin") ? "origin" : remotes.first else {
             error = "This repository has no remote to push to."

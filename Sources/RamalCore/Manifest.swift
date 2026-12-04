@@ -109,7 +109,7 @@ public enum Manifest {
                 row += Array(repeating: "", count: header.count - row.count)
             }
             let path = row[pathIndex].trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
-            guard !path.isEmpty, seen.insert(path).inserted else { continue }
+            guard isContained(path), seen.insert(path).inserted else { continue }
             let url = urlIndex.map { row[$0] }.flatMap { $0.isEmpty ? nil : $0 }
             let metadata = header.indices
                 .filter { $0 != pathIndex && $0 != urlIndex }
@@ -125,6 +125,13 @@ public enum Manifest {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .first { !$0.isEmpty }
         return first.map { fields($0, delimiter) } ?? []
+    }
+
+    /// Whether a path stays below the root: no empty, `.` or `..` component.
+    /// Clones and commands run there, so a row must not point outside it.
+    static func isContained(_ path: String) -> Bool {
+        !path.isEmpty && path.split(separator: "/", omittingEmptySubsequences: false)
+            .allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains("\0") }
     }
 
     private static func fields(_ line: String, _ delimiter: Character) -> [String] {

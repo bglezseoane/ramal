@@ -53,6 +53,11 @@ import Testing
         #expect(repos[1].url == "u2")
     }
 
+    @Test func pathsThatLeaveTheRootAreSkipped() throws {
+        let text = "path\n../x\na/../../b\n.\n..\na/./b\na//b\n/abs/ok\nfine/repo\n"
+        #expect(try Manifest.parse(text).map(\.path) == ["abs/ok", "fine/repo"])
+    }
+
     @Test func singleColumnManifestHasNoURL() throws {
         let repos = try Manifest.parse("path\nx/y\n")
         #expect(repos == [CatalogRepo(path: "x/y", url: nil)])

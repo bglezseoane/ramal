@@ -11,9 +11,26 @@ public struct GitError: Error, LocalizedError, Sendable {
 }
 
 public enum Subprocess {
-    /// Extra directories appended to `PATH`: an app launched from Finder gets
-    /// a minimal one, and hooks or helpers often live in these.
+    /// Install folders put in front of a `PATH` that lacks them: an app
+    /// launched from Finder gets a minimal one, and the user's own `git`,
+    /// hooks and helpers usually live in these rather than in `/usr/bin`.
     static let extraPath = ["/usr/local/bin", "/opt/homebrew/bin"]
+
+    /// Variables that point git at a specific repository. Inherited from a
+    /// hook or a shell, they would make every command act on that one.
+    static let repositoryVariables = [
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX",
+        "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
+    ]
+
+    static func environment(base: [String: String], extra: [String: String]) -> [String: String] {
+        var environment = base
+        for name in repositoryVariables { environment[name] = nil }
+        let path = (environment["PATH"] ?? "/usr/bin:/bin").split(separator: ":").map(String.init)
+        environment["PATH"] = (extraPath.filter { !path.contains($0) } + path).joined(separator: ":")
+        environment.merge(extra) { _, new in new }
+        return environment
+    }
 
     /// Runs a process to completion and returns its standard output.
     public static func run(
@@ -34,11 +51,7 @@ public enum Subprocess {
         process.arguments = arguments
         process.currentDirectoryURL = directory
 
-        var environment = ProcessInfo.processInfo.environment
-        let path = (environment["PATH"] ?? "/usr/bin:/bin").split(separator: ":").map(String.init)
-        environment["PATH"] = (path + extraPath.filter { !path.contains($0) }).joined(separator: ":")
-        environment.merge(extra) { _, new in new }
-        process.environment = environment
+        process.environment = environment(base: ProcessInfo.processInfo.environment, extra: extra)
 
         let output = Pipe(), errors = Pipe()
         process.standardOutput = output
@@ -89,9 +102,9 @@ public enum Git {
 }
 
 public enum Shell {
-    /// Runs a command line through the user's login shell.
+    /// Runs a rendered command line through the user's login shell.
     @discardableResult
-    public static func run(_ command: String, in directory: URL) async throws -> String {
-        try await Subprocess.run("/bin/zsh", ["-lc", command], in: directory)
+    public static func run(_ rendered: Template.Rendered, in directory: URL) async throws -> String {
+        try await Subprocess.run("/bin/zsh", ["-lc", rendered.command], in: directory, environment: rendered.environment)
     }
 }
