@@ -39,10 +39,13 @@ public struct GraphLayout: Sendable {
 
         var outgoing: [Int] = []
         for (index, parent) in commit.parents.enumerated() {
-            if let waiting = lanes.firstIndex(of: parent) {
+            let waiting = lanes.firstIndex(of: parent)
+            // The first parent continues in the commit's own lane, so a line
+            // stays straight; it only joins a lane already waiting for that
+            // parent when the lane lies to its left.
+            if let waiting, index > 0 || waiting < lane {
                 outgoing.append(waiting)
             } else {
-                // The first parent continues in the commit's own lane.
                 let target = index == 0 ? lane : freeLane()
                 lanes[target] = parent
                 outgoing.append(target)
