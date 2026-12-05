@@ -88,6 +88,7 @@ final class RepoModel {
     private(set) var rowsGeneration = 0
     @ObservationIgnored private var loadingMore = false
     @ObservationIgnored private var watcher: Watcher?
+    @ObservationIgnored private var operationTask: Task<String?, Never>?
 
     init(repo: CatalogRepo, url: URL, status: RepoStatus, branches: [Branch], app: AppModel) {
         self.repo = repo
@@ -241,19 +242,32 @@ final class RepoModel {
         guard busy == nil else { return false }
         busy = label
         error = nil
-        var succeeded = true
-        for operation in operations {
-            do {
-                try await repository.run(operation)
-            } catch {
-                self.error = error.localizedDescription
-                succeeded = false
-                break
+        let repository = repository
+        // Its own task, so `stop()` can cancel it whoever started it.
+        let task = Task { () -> String? in
+            for operation in operations {
+                do {
+                    try await repository.run(operation)
+                } catch is CancellationError {
+                    return "Stopped: “\(label)” did not finish. Git may have left work half-done; check the branch and the banner."
+                } catch {
+                    return error.localizedDescription
+                }
             }
+            return nil
         }
+        operationTask = task
+        let failure = await task.value
+        operationTask = nil
+        error = failure
         busy = nil
         await refresh()
-        return succeeded
+        return failure == nil
+    }
+
+    /// Stops the running operation: its git process gets SIGTERM, then SIGKILL.
+    func stop() {
+        operationTask?.cancel()
     }
 
     func run(_ operations: [GitOperation], label: String) {

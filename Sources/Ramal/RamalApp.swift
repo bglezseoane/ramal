@@ -114,6 +114,7 @@ struct RepoPlaceholder: View {
                 if model.cloning.contains(repo.path) {
                     ProgressView()
                     Text("Cloning \(repo.name)…").foregroundStyle(.secondary)
+                    Button("Stop") { model.stopCloning(repo.path) }
                 } else {
                     notCloned
                 }

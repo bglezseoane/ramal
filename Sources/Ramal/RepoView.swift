@@ -69,6 +69,10 @@ struct RepoView: View {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
                     Text(busy).font(.callout).foregroundStyle(.secondary)
+                    Button { model.stop() } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        .help("Stop")
                 }
             }
         }

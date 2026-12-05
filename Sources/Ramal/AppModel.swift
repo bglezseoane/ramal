@@ -61,6 +61,7 @@ final class AppModel {
     /// Repo models left while an operation ran, kept so its outcome (and git's
     /// refusal, if any) is still there on coming back.
     @ObservationIgnored private var parked: [String: RepoModel] = [:]
+    @ObservationIgnored private var cloneTasks: [String: Task<Void, Never>] = [:]
 
     init() {
         let center = NotificationCenter.default
@@ -293,9 +294,13 @@ final class AppModel {
         let values = repo.values(
             pathColumn: config.pathColumn.isEmpty ? (header.first ?? "path") : config.pathColumn,
             urlColumn: config.urlColumn.isEmpty ? (header.dropFirst().first ?? "url") : config.urlColumn)
-        Task {
+        cloneTasks[repo.path] = Task {
+            defer { cloneTasks[repo.path] = nil }
             do {
                 try await Repository.clone(url: remote, to: destination)
+            } catch is CancellationError {
+                // git removes a half-made clone on SIGTERM; after a SIGKILL a folder may remain.
+                cloneErrors[repo.path] = "Cloning was stopped."
             } catch {
                 cloneErrors[repo.path] = error.localizedDescription
             }
@@ -310,6 +315,10 @@ final class AppModel {
             cloning.remove(repo.path)
             await refresh(repo.path)
         }
+    }
+
+    func stopCloning(_ path: String) {
+        cloneTasks[path]?.cancel()
     }
 
     // MARK: Bulk operations
@@ -427,6 +436,18 @@ final class BulkRun: Identifiable {
 
     var failures: Int { steps.filter { if case .failed = $0.state { return true } else { return false } }.count }
 
+    @ObservationIgnored private var task: Task<Void, Never>?
+
+    func start() {
+        guard !started else { return }
+        task = Task { await run() }
+    }
+
+    /// Stops the steps running and skips the rest.
+    func stop() {
+        task?.cancel()
+    }
+
     func run() async {
         guard !started else { return }
         started = true
@@ -435,6 +456,10 @@ final class BulkRun: Identifiable {
             var running = 0
             while next < steps.count || running > 0 {
                 // At most four repositories at a time.
+                if Task.isCancelled {
+                    for index in next..<steps.count { steps[index].state = .failed("Not run: stopped.") }
+                    next = steps.count
+                }
                 while running < 4, next < steps.count {
                     let index = next
                     let step = steps[index]
@@ -448,6 +473,9 @@ final class BulkRun: Identifiable {
                         for operation in step.operations {
                             do {
                                 try await Repository(url: step.url).run(operation)
+                            } catch is CancellationError {
+                                refusals.append("Stopped.")
+                                break
                             } catch {
                                 refusals.append(error.localizedDescription)
                             }

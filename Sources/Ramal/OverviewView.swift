@@ -244,18 +244,22 @@ struct BulkSheet: View {
                 Spacer()
                 if run.completed {
                     Button("Close", action: close).keyboardShortcut(.defaultAction)
+                } else if run.started {
+                    Button("Stop", role: .destructive) { run.stop() }
+                        .keyboardShortcut(.cancelAction)
                 } else {
                     Button("Cancel", role: .cancel, action: close)
                         .keyboardShortcut(.cancelAction)
-                        .disabled(run.started)
-                    Button(run.action) { Task { await run.run() } }
+                    Button(run.action) { run.start() }
                         .keyboardShortcut(.defaultAction)
-                        .disabled(run.started || run.steps.isEmpty)
+                        .disabled(run.steps.isEmpty)
                 }
             }
             .padding(14)
         }
         .frame(width: 520)
+        // While it runs, Esc stops it rather than hiding it.
+        .interactiveDismissDisabled(run.started && !run.completed)
     }
 
     @ViewBuilder private func indicator(_ state: BulkRun.State) -> some View {

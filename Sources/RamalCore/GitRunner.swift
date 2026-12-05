@@ -32,44 +32,137 @@ public enum Subprocess {
         return environment
     }
 
+    /// How long a process gets after SIGTERM before it is killed.
+    static let killGrace: TimeInterval = 3
+    /// How long to wait for the pipes to close once the process has exited:
+    /// a background child it left behind may hold them open indefinitely.
+    static let pipeGrace: TimeInterval = 1
+
     /// Runs a process to completion and returns its standard output.
+    ///
+    /// Cancelling the calling task stops the process; so does `timeout`,
+    /// which then throws a `GitError` saying so.
     public static func run(
-        _ executable: String, _ arguments: [String], in directory: URL?, environment extra: [String: String] = [:]
+        _ executable: String, _ arguments: [String], in directory: URL?, environment extra: [String: String] = [:],
+        timeout: TimeInterval? = nil
     ) async throws -> String {
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(with: Result { try runSync(executable, arguments, in: directory, environment: extra) })
+        let control = Control()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    continuation.resume(with: Result {
+                        try runSync(executable, arguments, in: directory, environment: extra, timeout: timeout, control: control)
+                    })
+                }
             }
+        } onCancel: {
+            control.cancel()
+        }
+    }
+
+    /// Lets a cancellation, from any thread, stop a process that may not
+    /// have started yet.
+    final class Control: @unchecked Sendable {
+        private let lock = NSLock()
+        private var process: Process?
+        private var cancelled = false
+
+        var isCancelled: Bool { lock.withLock { cancelled } }
+
+        func start(_ process: Process) throws {
+            try lock.withLock {
+                if cancelled { throw CancellationError() }
+                try process.run()
+                self.process = process
+            }
+        }
+
+        func cancel() {
+            let process = lock.withLock { () -> Process? in
+                cancelled = true
+                return self.process
+            }
+            if let process { Subprocess.stop(process) }
+        }
+    }
+
+    /// SIGTERM now, SIGKILL if it is still running after `killGrace`.
+    static func stop(_ process: Process) {
+        guard process.isRunning else { return }
+        process.terminate()
+        let pid = process.processIdentifier
+        DispatchQueue.global().asyncAfter(deadline: .now() + killGrace) {
+            if process.isRunning { kill(pid, SIGKILL) }
+        }
+    }
+
+    /// Gathers what a pipe delivers as it arrives, so the child never blocks
+    /// on a full pipe and the reader never blocks on a pipe that stays open.
+    final class Collector: @unchecked Sendable {
+        private let lock = NSLock()
+        private var data = Data()
+        private let closed = DispatchSemaphore(value: 0)
+        private let handle: FileHandle
+
+        init(_ handle: FileHandle) {
+            self.handle = handle
+            handle.readabilityHandler = { [weak self] handle in
+                let chunk = handle.availableData
+                guard let self else { return }
+                if chunk.isEmpty {
+                    handle.readabilityHandler = nil
+                    self.closed.signal()
+                } else {
+                    self.lock.withLock { self.data.append(chunk) }
+                }
+            }
+        }
+
+        func finish(by deadline: DispatchTime) -> Data {
+            if closed.wait(timeout: deadline) == .timedOut { handle.readabilityHandler = nil }
+            return lock.withLock { data }
         }
     }
 
     static func runSync(
-        _ executable: String, _ arguments: [String], in directory: URL?, environment extra: [String: String]
+        _ executable: String, _ arguments: [String], in directory: URL?, environment extra: [String: String],
+        timeout: TimeInterval?, control: Control
     ) throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         process.currentDirectoryURL = directory
-
         process.environment = environment(base: ProcessInfo.processInfo.environment, extra: extra)
 
         let output = Pipe(), errors = Pipe()
         process.standardOutput = output
         process.standardError = errors
         process.standardInput = FileHandle.nullDevice
-        try process.run()
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+        let outputCollector = Collector(output.fileHandleForReading)
+        let errorCollector = Collector(errors.fileHandleForReading)
+        try control.start(process)
 
-        // Drain both pipes at once so a chatty stderr cannot block the child.
-        var errorData = Data()
-        let group = DispatchGroup()
-        group.enter()
-        DispatchQueue.global().async {
-            errorData = errors.fileHandleForReading.readDataToEndOfFile()
-            group.leave()
+        var timedOut = false
+        if let timeout, exited.wait(timeout: .now() + timeout) == .timedOut {
+            timedOut = true
+            stop(process)
+            exited.wait()
+        } else if timeout == nil {
+            exited.wait()
         }
-        let outputData = output.fileHandleForReading.readDataToEndOfFile()
-        group.wait()
-        process.waitUntilExit()
+        let deadline = DispatchTime.now() + pipeGrace
+        let outputData = outputCollector.finish(by: deadline)
+        let errorData = errorCollector.finish(by: deadline)
+
+        if control.isCancelled { throw CancellationError() }
+        if timedOut, let timeout {
+            throw GitError(
+                command: commandName(executable, arguments),
+                message: "\(commandName(executable, arguments)) was stopped: it did not finish within \(Int(timeout)) seconds.",
+                status: -1)
+        }
 
         let stdout = String(decoding: outputData, as: UTF8.self)
         guard process.terminationStatus == 0 else {
@@ -104,10 +197,54 @@ public enum Git {
         "GIT_OPTIONAL_LOCKS": "0",
     ]
 
+    /// Reads (status, branches, history) never take this long unless stuck.
+    public static let readTimeout: TimeInterval = 120
+    /// Local changes may run hooks, so they get longer.
+    public static let localTimeout: TimeInterval = 600
+
     /// Runs the user's `git` in `directory` and returns its standard output.
+    ///
+    /// A `network` command gets no overall deadline (a large clone is slow),
+    /// but stalls are cut off: see `networkEnvironment`. Cancel the calling
+    /// task to stop it.
     @discardableResult
-    public static func run(_ arguments: [String], in directory: URL?) async throws -> String {
-        try await Subprocess.run("/usr/bin/env", baseArguments + arguments, in: directory, environment: environment)
+    public static func run(
+        _ arguments: [String], in directory: URL?, timeout: TimeInterval? = readTimeout, network: Bool = false
+    ) async throws -> String {
+        var environment = environment
+        if network {
+            let configured = await sshCommandConfigured(in: directory)
+            environment.merge(networkEnvironment(inherited: ProcessInfo.processInfo.environment, sshCommandConfigured: configured)) {
+                _, new in new
+            }
+        }
+        return try await Subprocess.run(
+            "/usr/bin/env", baseArguments + arguments, in: directory, environment: environment, timeout: network ? nil : timeout)
+    }
+
+    /// Variables that make a stalled transfer fail instead of hanging: a slow
+    /// HTTP transfer is cut after a minute below 1 KB/s, and ssh never waits
+    /// on a prompt (a passphrase, an unknown host key) and notices a dead
+    /// connection. Whatever the user set up themselves is left alone.
+    static func networkEnvironment(inherited: [String: String], sshCommandConfigured: Bool) -> [String: String] {
+        var environment: [String: String] = [:]
+        if inherited["GIT_HTTP_LOW_SPEED_LIMIT"] == nil, inherited["GIT_HTTP_LOW_SPEED_TIME"] == nil {
+            environment["GIT_HTTP_LOW_SPEED_LIMIT"] = "1000"
+            environment["GIT_HTTP_LOW_SPEED_TIME"] = "60"
+        }
+        if !sshCommandConfigured, inherited["GIT_SSH_COMMAND"] == nil, inherited["GIT_SSH"] == nil {
+            environment["GIT_SSH_COMMAND"] =
+                "ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+        }
+        return environment
+    }
+
+    /// Whether `core.sshCommand` is set for `directory` (or globally).
+    static func sshCommandConfigured(in directory: URL?) async -> Bool {
+        let value = try? await Subprocess.run(
+            "/usr/bin/env", baseArguments + ["config", "--get", "core.sshCommand"], in: directory,
+            environment: environment, timeout: 10)
+        return !(value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
 
@@ -118,6 +255,7 @@ public enum Shell {
         // Git run by the command must not wait for input either.
         try await Subprocess.run(
             "/bin/zsh", ["-lc", rendered.command], in: directory,
-            environment: Git.environment.merging(rendered.environment) { _, value in value })
+            environment: Git.environment.merging(rendered.environment) { _, value in value },
+            timeout: Git.localTimeout)
     }
 }

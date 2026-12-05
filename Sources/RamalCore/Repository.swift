@@ -91,13 +91,13 @@ public struct Repository: Hashable, Sendable {
 
     @discardableResult
     public func run(_ operation: GitOperation) async throws -> String {
-        try await Git.run(operation.arguments, in: url)
+        try await Git.run(operation.arguments, in: url, timeout: Git.localTimeout, network: operation.usesNetwork)
     }
 
     public static func clone(url remote: String, to destination: URL) async throws {
         try FileManager.default.createDirectory(
             at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try await Git.run(["clone", "--", remote, destination.path], in: nil)
+        try await Git.run(["clone", "--", remote, destination.path], in: nil, network: true)
     }
 
     private func hasHead() async -> Bool {
