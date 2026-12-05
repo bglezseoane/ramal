@@ -13,7 +13,16 @@ private struct PaletteItem: Identifiable {
 struct PaletteView: View {
     @Bindable var model: AppModel
 
-    @State private var query = ""
+    @State private var query = PaletteView.initialQuery
+
+    /// Empty, except for `-snapshot` runs given `-paletteQuery` (see DebugSnapshot).
+    private static var initialQuery: String {
+        #if DEBUG
+        UserDefaults.standard.string(forKey: "paletteQuery") ?? ""
+        #else
+        ""
+        #endif
+    }
     @State private var index = 0
     @FocusState private var focused: Bool
 
@@ -113,13 +122,14 @@ struct PaletteView: View {
     // MARK: Items
 
     /// Without a query: what can be done here. With one: the best matches
-    /// among actions, branches of the open repo and every repo.
+    /// among actions, branches of the open repo, what can be done to each of
+    /// them, and every repo.
     private var results: [PaletteItem] {
         let here = actions + branches
         if query.trimmingCharacters(in: .whitespaces).isEmpty {
             return Array(here.prefix(40))
         }
-        return (here + repositories)
+        return (here + branchActions + repositories)
             .compactMap { item in Fuzzy.score(query, in: item.title).map { (item, $0) } }
             .sorted { $0.1 > $1.1 }
             .prefix(40)
@@ -146,6 +156,55 @@ struct PaletteView: View {
                 repo.openElsewhere()
             },
         ]
+        if let progress = repo.inProgress {
+            items += [
+                PaletteItem(id: "a:continue", title: "Continue \(progress.noun.capitalized)", subtitle: name, symbol: "play") {
+                    repo.proceed()
+                },
+                PaletteItem(id: "a:abort", title: "Abort \(progress.noun.capitalized)", subtitle: name, symbol: "xmark") {
+                    repo.abort()
+                },
+            ]
+        }
+        return items
+    }
+
+    /// The branch menu's actions, by name: "Merge feature into main".
+    /// Destructive ones still ask first, through the same model methods.
+    private var branchActions: [PaletteItem] {
+        guard let repo = model.repoModel else { return [] }
+        let name = repo.repo.name
+        var items: [PaletteItem] = []
+        for branch in repo.branches {
+            let id = branch.ref
+            if let head = repo.head, head.ref != branch.ref {
+                items.append(PaletteItem(
+                    id: "m:" + id, title: "Merge \(branch.name) into \(head.name)", subtitle: name,
+                    symbol: "arrow.triangle.merge") { repo.merge(branch) })
+                items.append(PaletteItem(
+                    id: "rb:" + id, title: "Rebase \(head.name) onto \(branch.name)", subtitle: name,
+                    symbol: "arrow.triangle.pull") { repo.rebase(onto: branch) })
+            }
+            if branch.isRemote {
+                items.append(PaletteItem(
+                    id: "d:" + id, title: "Delete \(branch.name) from \(branch.remote ?? "remote")…", subtitle: name,
+                    symbol: "trash") { repo.delete(branch) })
+                continue
+            }
+            items.append(PaletteItem(
+                id: "rn:" + id, title: "Rename \(branch.name)…", subtitle: name, symbol: "pencil") {
+                    repo.prompt = .rename(branch)
+                })
+            if branch.upstreamRef != nil, !branch.upstreamGone, !branch.hasLocalUpstream {
+                items.append(PaletteItem(
+                    id: "fp:" + id, title: "Force Push \(branch.name)…", subtitle: name,
+                    symbol: "exclamationmark.arrow.triangle.2.circlepath") { repo.confirmForcePush(branch) })
+            }
+            if !branch.isHead {
+                items.append(PaletteItem(
+                    id: "d:" + id, title: "Delete \(branch.name)…", subtitle: name, symbol: "trash") { repo.delete(branch) })
+            }
+        }
         return items
     }
 

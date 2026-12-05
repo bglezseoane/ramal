@@ -2,7 +2,8 @@
 import AppKit
 
 /// Debug builds only: `Ramal -snapshot out.png [-select repo/path] [-commit YES]
-/// [-palette YES] [-snapshotDelay 6]` draws the window into a PNG and exits.
+/// [-palette YES [-paletteQuery text]] [-snapshotDelay 6]` draws the window
+/// into a PNG and exits.
 /// It is how the interface gets looked at on machines where the screen
 /// cannot be captured.
 @MainActor

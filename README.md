@@ -25,7 +25,8 @@ that are gone.
   commit. Check out, create, rename, delete (local and remote), set upstream,
   fetch, pull, push, merge and rebase. Drag one branch onto another to merge
   or rebase.
-- **Palette.** `⌘K` jumps to any repository or branch, or runs an action.
+- **Palette.** `⌘K` jumps to any repository or branch, or runs an action:
+  type a branch name to merge, rebase, rename, force push or delete it.
 
 Ramal drives your own `git`, so it honours your configuration, SSH setup,
 credential helpers and hooks. It never touches the network unless you ask,
@@ -33,6 +34,12 @@ it shows git's refusals word for word, and it asks before anything that
 loses work: deleting a branch with commits found nowhere else, deleting a
 remote branch, force pushing (always `--force-with-lease`, pinned to the
 remote commit you confirmed).
+
+Nothing can hang it for good: every git command can be stopped from the
+window, local ones give up on their own after a few minutes, and network ones
+are cut off when a transfer stalls. Unless you configured ssh for git
+yourself (`core.sshCommand` or `GIT_SSH_COMMAND`), ssh runs in batch mode, so
+it fails instead of waiting on a passphrase or an unknown host key.
 
 ## The manifest
 
@@ -90,7 +97,7 @@ into a PNG and quit:
 
 ```sh
 swift run Ramal -manifestPath path/to/repos.csv -snapshot out.png \
-    [-select group/repo] [-commit YES] [-palette YES] [-snapshotDelay 6]
+    [-select group/repo] [-commit YES] [-palette YES [-paletteQuery text]] [-snapshotDelay 6]
 ```
 
 `-manifestPath` and the other settings given this way apply to that run only.
