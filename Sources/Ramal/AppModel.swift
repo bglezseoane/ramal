@@ -54,6 +54,13 @@ final class AppModel {
     @ObservationIgnored private var manifestWatcher: Watcher?
     @ObservationIgnored private var lastScan = Date.distantPast
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    /// Bumped whenever the list of repos or their location changes, so a scan
+    /// started before cannot write its results over the new catalog.
+    @ObservationIgnored private var catalogGeneration = 0
+    @ObservationIgnored private var rescanRequested = false
+    /// Repo models left while an operation ran, kept so its outcome (and git's
+    /// refusal, if any) is still there on coming back.
+    @ObservationIgnored private var parked: [String: RepoModel] = [:]
 
     init() {
         let center = NotificationCenter.default
@@ -103,6 +110,7 @@ final class AppModel {
         do {
             let text = try String(contentsOf: url, encoding: .utf8)
             manifestText = text
+            catalogGeneration += 1
             header = Manifest.header(text, delimiter: config.format.delimiter)
             repos = try Manifest.parse(text, format: config.format)
             tree = CatalogTree.build(repos)
@@ -126,9 +134,14 @@ final class AppModel {
     private func settingsChanged() {
         let fresh = Config.load()
         guard fresh != config else { return }
+        let reloading = fresh.catalogDiffers(from: config)
         config = fresh
+        // Typing a post-clone command or an app name must not reset the views.
+        guard reloading else { return }
+        catalogGeneration += 1
         snapshots = [:]
         repoModel = nil
+        parked = [:]
         reload()
         openSelection()
     }
@@ -141,13 +154,26 @@ final class AppModel {
     // MARK: Scanning
 
     /// Reads status and branches of every repo on disk, a few at a time.
+    /// A scan asked for while one runs is not dropped: the running one starts
+    /// over once it ends, and stops early if the catalog changed under it.
     func scan() async {
-        guard !scanning, let root = config.rootURL else { return }
+        if scanning {
+            rescanRequested = true
+            return
+        }
         scanning = true
         defer {
             scanning = false
             lastScan = Date()
         }
+        repeat {
+            rescanRequested = false
+            guard let root = config.rootURL else { return }
+            await scanOnce(root: root, generation: catalogGeneration)
+        } while rescanRequested
+    }
+
+    private func scanOnce(root: URL, generation: Int) async {
         let known = Set(repos.map(\.path))
         snapshots = snapshots.filter { known.contains($0.key) }
 
@@ -160,12 +186,17 @@ final class AppModel {
             }
             for _ in 0..<6 { addNext() }
             for await (path, snapshot) in group {
+                guard generation == catalogGeneration else {
+                    rescanRequested = true
+                    group.cancelAll()
+                    return
+                }
                 batch[path] = snapshot
                 if batch.count >= 24 { flush(&batch) }
                 addNext()
             }
         }
-        flush(&batch)
+        if generation == catalogGeneration { flush(&batch) }
     }
 
     private func flush(_ batch: inout [String: RepoSnapshot]) {
@@ -206,13 +237,30 @@ final class AppModel {
         guard case .repo(let path) = selection, let repo = repo(path), let url = url(for: repo),
               case .ready(let status, let branches) = snapshots[path]
         else {
+            park(repoModel)
             repoModel = nil
             return
         }
         guard repoModel?.repo.path != path else { return }
-        let model = RepoModel(repo: repo, url: url, status: status, branches: branches, app: self)
-        repoModel = model
-        Task { await model.load() }
+        park(repoModel)
+        if let model = parked.removeValue(forKey: path) {
+            repoModel = model
+            Task { await model.refresh() }
+        } else {
+            let model = RepoModel(repo: repo, url: url, status: status, branches: branches, app: self)
+            repoModel = model
+            Task { await model.load() }
+        }
+        if let cloneError = cloneErrors.removeValue(forKey: path) { repoModel?.error = cloneError }
+    }
+
+    private func park(_ model: RepoModel?) {
+        guard let model else { return }
+        if model.busy != nil || model.error != nil {
+            parked[model.repo.path] = model
+        } else {
+            parked[model.repo.path] = nil
+        }
     }
 
     // MARK: Overview
@@ -248,11 +296,16 @@ final class AppModel {
         Task {
             do {
                 try await Repository.clone(url: remote, to: destination)
-                if !command.isEmpty {
-                    try await Shell.run(Template.render(command, values: values), in: destination)
-                }
             } catch {
                 cloneErrors[repo.path] = error.localizedDescription
+            }
+            if cloneErrors[repo.path] == nil, !command.isEmpty {
+                do {
+                    try await Shell.run(Template.render(command, values: values), in: destination)
+                } catch {
+                    // Shown in the repo view once the clone opens.
+                    cloneErrors[repo.path] = "Cloned, but the command run after cloning failed:\n" + error.localizedDescription
+                }
             }
             cloning.remove(repo.path)
             await refresh(repo.path)
@@ -295,20 +348,23 @@ final class AppModel {
         }
         present(BulkRun(
             title: "Pull \(eligible.count) \(eligible.count == 1 ? "branch" : "branches")",
-            explanation: "Fetches each repository and moves these branches up to their upstream. Only fast-forwards: a branch that has diverged is left alone and reported. Checked-out branches with uncommitted changes are skipped.",
+            explanation: "Fetches each repository and moves these branches up to their upstream. Only fast-forwards: branches that have diverged are not included. Checked-out branches with uncommitted changes are skipped.",
             action: "Pull", steps: steps))
     }
 
     /// Deletes the branches of `items` whose upstream is gone, if fully merged.
     func planCleanUp(_ items: [AttentionItem]) {
-        let steps = items.filter { $0.branch.upstreamGone && !$0.branch.isHead }.compactMap { item -> BulkRun.Step? in
-            guard let url = url(for: item.repo) else { return nil }
+        let gone = items.filter { $0.branch.upstreamGone && !$0.branch.isHead }
+        // One step per repo: two git processes deleting refs in the same repo
+        // would fight over its lock files.
+        let steps = Dictionary(grouping: gone, by: \.repoPath).sorted { $0.key < $1.key }.compactMap { path, items -> BulkRun.Step? in
+            guard let repo = repo(path), let url = url(for: repo) else { return nil }
             return BulkRun.Step(
-                repoPath: item.repoPath, url: url, summary: "Delete " + item.branchName,
-                operations: [.delete(item.branchName, force: false)])
+                repoPath: path, url: url, summary: "Delete " + items.map(\.branchName).joined(separator: ", "),
+                operations: items.map { .delete($0.branchName, force: false) })
         }
         present(BulkRun(
-            title: "Delete \(steps.count) \(steps.count == 1 ? "branch" : "branches") whose upstream is gone",
+            title: "Delete \(gone.count) \(gone.count == 1 ? "branch" : "branches") whose upstream is gone",
             explanation: "Deletes these local branches. Git refuses any that is not fully merged, so no commit is lost; refusals are reported.",
             action: "Delete", steps: steps))
     }
@@ -386,14 +442,17 @@ final class BulkRun: Identifiable {
                     next += 1
                     running += 1
                     group.addTask {
-                        do {
-                            for operation in step.operations {
+                        // Every operation is tried, so one refusal does not
+                        // hide what would have happened to the others.
+                        var refusals: [String] = []
+                        for operation in step.operations {
+                            do {
                                 try await Repository(url: step.url).run(operation)
+                            } catch {
+                                refusals.append(error.localizedDescription)
                             }
-                            return (index, .done)
-                        } catch {
-                            return (index, .failed(error.localizedDescription))
                         }
+                        return (index, refusals.isEmpty ? .done : .failed(refusals.joined(separator: "\n")))
                     }
                 }
                 if let (index, state) = await group.next() {

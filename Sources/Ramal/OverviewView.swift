@@ -144,6 +144,14 @@ struct OverviewView: View {
                     SettingsLink { Text("Open Settings…") }
                         .buttonStyle(.borderedProminent)
                 }
+            } else if let manifestError = model.manifestError {
+                ContentUnavailableView {
+                    Label("Cannot read the manifest", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(manifestError)
+                } actions: {
+                    SettingsLink { Text("Open Settings…") }
+                }
             } else if model.scanning && all.isEmpty {
                 ProgressView("Reading repositories…")
             } else if all.isEmpty {

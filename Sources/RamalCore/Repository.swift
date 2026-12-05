@@ -49,9 +49,21 @@ public struct Repository: Hashable, Sendable {
     /// Number of commits reachable from a local branch and from no other
     /// branch, local or remote: what deleting it would lose.
     public func uniqueCommitCount(of branch: String) async throws -> Int {
+        try await uniqueCommitCount(ofRef: "refs/heads/" + branch)
+    }
+
+    /// Number of commits reachable from `ref` (a full `refs/heads/…` or
+    /// `refs/remotes/…` name) and from no other branch, local or remote.
+    public func uniqueCommitCount(ofRef ref: String) async throws -> Int {
+        // `--exclude` patterns are relative to the namespace `--branches` or `--remotes` lists.
+        let short = ["refs/heads/", "refs/remotes/"].first { ref.hasPrefix($0) }.map { String(ref.dropFirst($0.count)) } ?? ref
         let output = try await Git.run(
-            ["rev-list", "--count", "refs/heads/" + branch, "--not", "--exclude=" + branch, "--branches", "--remotes"], in: url)
-        return Int(output.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+            ["rev-list", "--count", ref, "--not", "--exclude=" + short, "--branches", "--exclude=" + short, "--remotes"], in: url)
+        // Deleting relies on this number: never read garbage as "nothing lost".
+        guard let count = Int(output.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            throw GitError(command: "git rev-list", message: "Unexpected output from git rev-list: \(output)", status: 0)
+        }
+        return count
     }
 
     public func gitDirectory() async throws -> URL {

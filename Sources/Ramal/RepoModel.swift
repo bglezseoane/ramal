@@ -83,6 +83,9 @@ final class RepoModel {
     @ObservationIgnored private var layout = GraphLayout()
     @ObservationIgnored private var historyKey = ""
     @ObservationIgnored private var generation = 0
+    /// Generation of the reload that produced `rows`. Observed, so the graph
+    /// asks for the next page again when a reload replaces the rows.
+    private(set) var rowsGeneration = 0
     @ObservationIgnored private var loadingMore = false
     @ObservationIgnored private var watcher: Watcher?
 
@@ -158,10 +161,17 @@ final class RepoModel {
     func reloadHistory() async {
         generation += 1
         let current = generation
-        let commits = (try? await repository.commits(of: historyRef, limit: RepoModel.pageSize)) ?? []
+        let commits: [Commit]
+        do {
+            commits = try await repository.commits(of: historyRef, limit: RepoModel.pageSize)
+        } catch {
+            if current == generation { self.error = error.localizedDescription }
+            return
+        }
         guard current == generation else { return }
         layout = GraphLayout()
         rows = layout.append(commits)
+        rowsGeneration = current
         graphLanes = min(rows.map(\.width).max() ?? 1, Theme.maxLanes)
         hasMore = commits.count == RepoModel.pageSize
         historyLoaded = true
@@ -171,13 +181,26 @@ final class RepoModel {
     }
 
     func loadMore() async {
-        guard hasMore, !loadingMore else { return }
+        // Only page on top of rows that belong to the latest reload: while one
+        // is pending, `rows.count` would be the wrong offset.
+        guard hasMore, !loadingMore, rowsGeneration == generation else { return }
         loadingMore = true
         defer { loadingMore = false }
         let current = generation
-        let commits = (try? await repository.commits(of: historyRef, skip: rows.count, limit: RepoModel.pageSize)) ?? []
+        let commits: [Commit]
+        do {
+            commits = try await repository.commits(of: historyRef, skip: rows.count, limit: RepoModel.pageSize)
+        } catch {
+            if current == generation {
+                self.error = error.localizedDescription
+                hasMore = false
+            }
+            return
+        }
         guard current == generation else { return }
-        let more = layout.append(commits)
+        // A commit made between pages shifts `--skip`; never place a row twice.
+        let placed = Set(rows.map(\.id))
+        let more = layout.append(commits.filter { !placed.contains($0.hash) })
         rows += more
         graphLanes = min(max(graphLanes, more.map(\.width).max() ?? 1), Theme.maxLanes)
         hasMore = commits.count == RepoModel.pageSize
@@ -189,7 +212,12 @@ final class RepoModel {
             return
         }
         Task {
-            let patch = (try? await repository.show(hash)) ?? ""
+            let patch: String
+            do {
+                patch = try await repository.show(hash)
+            } catch {
+                patch = error.localizedDescription
+            }
             let (text, truncated) = await Task.detached { Patch.attributed(patch) }.value
             if selectedCommit == hash {
                 detail = CommitDetail(commit: commit, text: text, truncated: truncated)
@@ -317,11 +345,21 @@ final class RepoModel {
     func delete(_ branch: Branch) {
         if branch.isRemote {
             guard let remote = branch.remote else { return }
-            confirmation = Confirmation(
-                title: "Delete “\(branch.remoteBranchName)” from \(remote)?",
-                message: "This removes the branch from the remote for everyone who uses it. Commits that exist only there are lost.",
-                action: "Delete from \(remote)", label: "Deleting \(branch.name)",
-                operations: [.deleteRemote(remote: remote, branch: branch.remoteBranchName)])
+            Task {
+                let unique = try? await repository.uniqueCommitCount(ofRef: branch.ref)
+                let lost: String
+                switch unique {
+                case 0: lost = "Every commit on it is also on another branch, so none is lost."
+                case 1: lost = "It has 1 commit that is on no other branch; it will be lost."
+                case let count?: lost = "It has \(count) commits that are on no other branch; they will be lost."
+                case nil: lost = "Commits that exist only there will be lost."
+                }
+                confirmation = Confirmation(
+                    title: "Delete “\(branch.remoteBranchName)” from \(remote)?",
+                    message: "This removes the branch from the remote for everyone who uses it. " + lost,
+                    action: "Delete from \(remote)", label: "Deleting \(branch.name)",
+                    operations: [.deleteRemote(remote: remote, branch: branch.remoteBranchName)])
+            }
             return
         }
         Task {

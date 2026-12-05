@@ -141,6 +141,21 @@ final class Sandbox {
         #expect(try await box.repo.uniqueCommitCount(of: "wip") == 0)
     }
 
+    @Test func countsCommitsThatExistOnlyOnARemoteBranch() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        try await box.repo.run(.create(name: "wip", from: "main", checkout: true))
+        try await box.commit("one", file: "1.txt")
+        try await box.repo.run(.push(refspec: "wip", remote: "origin", setUpstream: true, force: false))
+        // The local branch still holds the commit, so deleting the remote one loses nothing.
+        #expect(try await box.repo.uniqueCommitCount(ofRef: "refs/remotes/origin/wip") == 0)
+
+        try await box.repo.run(.checkout("main"))
+        try await box.repo.run(.delete("wip", force: true))
+        #expect(try await box.repo.uniqueCommitCount(ofRef: "refs/remotes/origin/wip") == 1)
+        #expect(try await box.repo.uniqueCommitCount(ofRef: "refs/remotes/origin/main") == 0)
+    }
+
     @Test func fastForwardsTheCheckedOutBranch() async throws {
         let box = try await Sandbox()
         try await box.seed()

@@ -36,6 +36,13 @@ struct Config: Equatable {
         return config
     }
 
+    /// Whether `other` reads a different catalog, so repos must be reloaded.
+    /// The post-clone command and the "open in" app do not count.
+    func catalogDiffers(from other: Config) -> Bool {
+        (manifestPath, rootPath, delimiter, pathColumn, urlColumn)
+            != (other.manifestPath, other.rootPath, other.delimiter, other.pathColumn, other.urlColumn)
+    }
+
     var manifestURL: URL? {
         manifestPath.isEmpty ? nil : URL(fileURLWithPath: (manifestPath as NSString).expandingTildeInPath)
     }

@@ -301,7 +301,7 @@ private struct GraphList: View {
                             .controlSize(.small)
                             .frame(maxWidth: .infinity, minHeight: Theme.rowHeight)
                             .id(model.rows.count)
-                            .task(id: model.rows.count) { await model.loadMore() }
+                            .task(id: "\(model.rowsGeneration):\(model.rows.count)") { await model.loadMore() }
                     }
                 }
                 .padding(.vertical, 4)
