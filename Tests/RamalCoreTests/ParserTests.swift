@@ -52,7 +52,17 @@ import Testing
 }
 
 @Suite struct BranchesTests {
-    func line(_ fields: String...) -> String { fields.joined(separator: "\u{1f}") }
+    /// One line of `Branches.format`; the upstream's remote and remote ref
+    /// default to what git prints for an `origin/<name>` upstream.
+    func line(
+        _ ref: String, _ hash: String, _ head: String, _ upstream: String, _ track: String, _ date: String, _ subject: String,
+        symref: String = "", remote: String? = nil, remoteRef: String? = nil
+    ) -> String {
+        let tracked = upstream.hasPrefix("refs/remotes/origin/") ? String(upstream.dropFirst("refs/remotes/origin/".count)) : nil
+        let remote = remote ?? (tracked == nil ? "" : "origin")
+        let remoteRef = remoteRef ?? tracked.map { "refs/heads/" + $0 } ?? ""
+        return [ref, hash, head, upstream, track, date, symref, remote, remoteRef, subject].joined(separator: "\u{1f}")
+    }
 
     @Test func parsesTrackingStates() {
         let output = [
@@ -87,10 +97,11 @@ import Testing
 
     @Test func parsesSlashedNamesAndOtherRemotes() {
         let output = [
-            line("refs/heads/feature/a/b", "aaa", " ", "refs/remotes/upstream/dev/x", "", "1", "s"),
+            line("refs/heads/feature/a/b", "aaa", " ", "refs/remotes/upstream/dev/x", "", "1", "s",
+                 remote: "upstream", remoteRef: "refs/heads/dev/x"),
             line("refs/remotes/upstream/dev/x", "bbb", " ", "", "", "1", "s"),
         ].joined(separator: "\n")
-        let branches = Branches.parse(output)
+        let branches = Branches.parse(output, remotes: ["origin", "upstream"])
         #expect(branches[0].name == "feature/a/b")
         #expect(branches[0].remote == "upstream")
         #expect(branches[0].remoteBranchName == "dev/x")
@@ -98,6 +109,41 @@ import Testing
         #expect(branches[1].name == "upstream/dev/x")
         #expect(branches[1].remote == "upstream")
         #expect(branches[1].remoteBranchName == "dev/x")
+    }
+
+    @Test func remoteNamesMayContainSlashes() {
+        let output = [
+            line("refs/heads/main", "aaa", "*", "refs/remotes/team/fork/main", "", "1", "s",
+                 remote: "team/fork", remoteRef: "refs/heads/main"),
+            line("refs/remotes/team/fork/main", "aaa", " ", "", "", "1", "s"),
+            line("refs/remotes/team/other", "bbb", " ", "", "", "1", "s"),
+        ].joined(separator: "\n")
+        let branches = Branches.parse(output, remotes: ["team", "team/fork"])
+        #expect(branches[0].remote == "team/fork")
+        #expect(branches[0].remoteBranchName == "main")
+        // The longest remote that prefixes the ref wins.
+        #expect(branches[1].remote == "team/fork")
+        #expect(branches[1].remoteBranchName == "main")
+        #expect(branches[2].remote == "team")
+        #expect(branches[2].remoteBranchName == "other")
+    }
+
+    @Test func localUpstreamHasNoRemote() {
+        let output = line("refs/heads/topic", "aaa", "*", "refs/heads/main", "[ahead 1]", "1", "s",
+                          remote: ".", remoteRef: "refs/heads/main")
+        let topic = try! #require(Branches.parse(output).first)
+        #expect(topic.upstream == "main")
+        #expect(topic.hasLocalUpstream)
+        #expect(topic.remote == nil)
+        #expect(topic.ahead == 1)
+    }
+
+    @Test func remoteBranchNamedHEADIsKeptButTheSymrefIsNot() {
+        let output = [
+            line("refs/remotes/origin/HEAD", "aaa", " ", "", "", "1", "s", symref: "refs/remotes/origin/main"),
+            line("refs/remotes/origin/feature/HEAD", "bbb", " ", "", "", "1", "s"),
+        ].joined(separator: "\n")
+        #expect(Branches.parse(output, remotes: ["origin"]).map(\.name) == ["origin/feature/HEAD"])
     }
 
     @Test func subjectWithUnicodeLineSeparatorIsNotCut() {
@@ -114,7 +160,7 @@ import Testing
 
     @Test func skipsRemoteHeadPointerAndMalformedLines() {
         let output = [
-            line("refs/remotes/origin/HEAD", "aaa", " ", "", "", "1", "s"),
+            line("refs/remotes/origin/HEAD", "aaa", " ", "", "", "1", "s", symref: "refs/remotes/origin/main"),
             "garbage",
             line("refs/remotes/origin/main", "aaa", " ", "", "", "1", "s"),
         ].joined(separator: "\n")

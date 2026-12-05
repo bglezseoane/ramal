@@ -156,6 +156,22 @@ final class Sandbox {
         #expect(try await box.repo.uniqueCommitCount(ofRef: "refs/remotes/origin/main") == 0)
     }
 
+    @Test func remoteWithASlashInItsNameIsResolved() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        let fork = box.root.appendingPathComponent("fork.git")
+        try await Git.run(["init", "--bare", "-b", "main", fork.path], in: box.root)
+        try await Git.run(["remote", "add", "team/fork", fork.path], in: box.work)
+        try await box.repo.run(.push(refspec: "main", remote: "team/fork", setUpstream: true, force: false))
+
+        let main = try #require(try await box.branch("main"))
+        #expect(main.remote == "team/fork")
+        #expect(main.remoteBranchName == "main")
+        let tracking = try #require(try await box.branch("team/fork/main"))
+        #expect(tracking.remote == "team/fork")
+        #expect(tracking.remoteBranchName == "main")
+    }
+
     @Test func remoteDefaultBranchCountIgnoresTheRemoteHeadPointer() async throws {
         let box = try await Sandbox()
         try await box.seed()

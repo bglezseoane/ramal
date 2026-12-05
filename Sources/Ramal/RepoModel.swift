@@ -309,6 +309,11 @@ final class RepoModel {
     }
 
     private func pushOperation(_ branch: Branch, force: Bool, expected: String? = nil) -> GitOperation? {
+        // Pushing with `--set-upstream` would silently retarget a local upstream.
+        if branch.hasLocalUpstream {
+            error = "“\(branch.name)” tracks the local branch “\(branch.upstream ?? "")”, so there is no remote to push it to. Set an upstream on a remote first."
+            return nil
+        }
         if let remote = branch.remote, branch.upstreamRef != nil, !branch.upstreamGone {
             let refspec = branch.name == branch.remoteBranchName ? branch.name : branch.name + ":" + branch.remoteBranchName
             return .push(refspec: refspec, remote: remote, setUpstream: false, force: force, expected: expected)

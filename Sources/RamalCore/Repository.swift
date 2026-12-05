@@ -19,7 +19,9 @@ public struct Repository: Hashable, Sendable {
     }
 
     public func branches() async throws -> [Branch] {
-        Branches.parse(try await Git.run(Branches.arguments, in: url))
+        async let output = Git.run(Branches.arguments, in: url)
+        async let remotes = remotes()
+        return Branches.parse(try await output, remotes: try await remotes)
     }
 
     public func remotes() async throws -> [String] {
