@@ -31,7 +31,8 @@ Ramal drives your own `git`, so it honours your configuration, SSH setup,
 credential helpers and hooks. It never touches the network unless you ask,
 it shows git's refusals word for word, and it asks before anything that
 loses work: deleting a branch with commits found nowhere else, deleting a
-remote branch, force pushing (always `--force-with-lease`).
+remote branch, force pushing (always `--force-with-lease`, pinned to the
+remote commit you confirmed).
 
 ## The manifest
 
@@ -55,8 +56,12 @@ URL (by default, the first and the second). Ramal only reads the manifest and
 reloads it when it changes.
 
 You can also set a command to run in each new clone. `{COLUMN}` inserts that
-column of the row, quoted for the shell — for example
-`git config user.email {email}`.
+column of the row — for example `git config user.email {email}`. The value
+reaches the shell through an environment variable, so it is never run as
+code, even inside quotes. If the command fails, the repository view says so.
+
+Rows whose path has an empty, `.` or `..` component are ignored, so nothing
+is cloned or run outside the root folder.
 
 ## Build
 
@@ -77,7 +82,18 @@ swift test
 
 The tests use Swift Testing, which ships with Xcode; the Command Line Tools
 alone cannot run them. Tests that exercise git create throwaway repositories
-in the temporary directory.
+in the temporary directory; one signs a commit with a throwaway SSH key, so
+it needs `ssh-keygen` (part of macOS).
+
+To look at the interface without a screen, a debug build can draw its window
+into a PNG and quit:
+
+```sh
+swift run Ramal -manifestPath path/to/repos.csv -snapshot out.png \
+    [-select group/repo] [-commit YES] [-palette YES] [-snapshotDelay 6]
+```
+
+`-manifestPath` and the other settings given this way apply to that run only.
 
 ## Layout
 

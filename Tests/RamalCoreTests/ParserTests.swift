@@ -41,6 +41,11 @@ import Testing
         #expect(status.head == nil)
     }
 
+    @Test func fileNamesWithUnicodeLineSeparatorsCountOnce() {
+        let output = "# branch.head main\n? a\u{2028}b.txt\n? c\u{85}d.txt\n? e.txt\n"
+        #expect(RepoStatus.parse(output).changes == 3)
+    }
+
     @Test func emptyOutputIsCleanAndUnknown() {
         #expect(RepoStatus.parse("") == RepoStatus())
     }
@@ -95,6 +100,12 @@ import Testing
         #expect(branches[1].remoteBranchName == "dev/x")
     }
 
+    @Test func subjectWithUnicodeLineSeparatorIsNotCut() {
+        let output = line("refs/heads/a", "aaa", " ", "", "", "1", "one\u{2028}two") + "\n"
+            + line("refs/heads/b", "bbb", " ", "", "", "1", "s")
+        #expect(Branches.parse(output).map(\.subject) == ["one\u{2028}two", "s"])
+    }
+
     @Test func localBranchWithoutUpstreamUsesOwnNameOnRemote() {
         let branch = Branch(ref: "refs/heads/topic")
         #expect(branch.remote == nil)
@@ -124,6 +135,11 @@ import Testing
         #expect(commits[0].subject == "Merge; with: odd | chars")
         #expect(commits[1].parents.isEmpty)
         #expect(commits[1].subject == "")
+    }
+
+    @Test func subjectKeepsUnitSeparatorsAndLineSeparators() {
+        let output = "h1\u{1f}\u{1f}Ann\u{1f}1\u{1f}a\u{1f}b\u{2028}c\u{1e}\n"
+        #expect(Commits.parse(output).first?.subject == "a\u{1f}b\u{2028}c")
     }
 
     @Test func emptyOutputHasNoCommits() {

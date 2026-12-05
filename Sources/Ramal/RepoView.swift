@@ -104,7 +104,7 @@ struct RepoView: View {
         Bar(tint: .yellow) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
             VStack(alignment: .leading, spacing: 1) {
-                Text(progress == .merge ? "A merge is in progress" : "A rebase is in progress").fontWeight(.medium)
+                Text("A \(progress.noun) is in progress").fontWeight(.medium)
                 Text(model.status.changes > 0
                     ? "Resolve the conflicts in your editor and stage them, then continue."
                     : "Nothing is left to resolve. Continue to finish it.")

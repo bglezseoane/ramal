@@ -22,7 +22,8 @@ public struct RepoStatus: Equatable, Sendable {
 
     public static func parse(_ output: String) -> RepoStatus {
         var status = RepoStatus()
-        for line in output.split(whereSeparator: \.isNewline) {
+        // Only `\n` ends a line: file names may hold other Unicode line breaks.
+        for line in output.split(separator: "\n") {
             if line.hasPrefix("# ") {
                 let parts = line.dropFirst(2).split(separator: " ", maxSplits: 1)
                 guard parts.count == 2 else { continue }

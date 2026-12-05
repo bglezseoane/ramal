@@ -72,6 +72,16 @@ import Testing
         expectConsistent(rows)
     }
 
+    @Test func firstParentStaysInItsLaneWhenTheWaitingLaneIsToTheRight() {
+        // y waits for p in lane 1; z, in lane 0, keeps p in lane 0 and both meet at p.
+        let rows = layout([commit("x", "q"), commit("y", "p"), commit("q"), commit("z", "p"), commit("p")])
+        #expect(rows[3].lane == 0)
+        #expect(rows[3].outgoing == [0])
+        #expect(rows[4].incoming == [0, 1])
+        #expect(rows[4].lane == 0)
+        expectConsistent(rows)
+    }
+
     @Test func freedLanesAreReused() {
         let rows = layout([commit("x", "a"), commit("y", "a"), commit("a", "r"), commit("z", "r"), commit("r")])
         #expect(rows[3].lane == 1)

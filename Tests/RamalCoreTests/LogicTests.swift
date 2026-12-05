@@ -62,6 +62,10 @@ import Testing
         #expect(GitOperation.push(refspec: "b", remote: "origin", setUpstream: false, force: true, expected: "abc").arguments
             == ["push", "--force-with-lease=refs/heads/b:abc", "origin", "b"])
         #expect(GitOperation.merge("b").arguments == ["merge", "--no-edit", "b"])
+        #expect(GitOperation.abortCherryPick.arguments == ["cherry-pick", "--abort"])
+        #expect(GitOperation.continueCherryPick.arguments == ["cherry-pick", "--continue"])
+        #expect(GitOperation.abortRevert.arguments == ["revert", "--abort"])
+        #expect(GitOperation.continueRevert.arguments == ["revert", "--continue"])
         #expect(GitOperation.rebase(onto: "main").arguments == ["rebase", "main"])
         #expect(GitOperation.abortMerge.arguments == ["merge", "--abort"])
         #expect(GitOperation.abortRebase.arguments == ["rebase", "--abort"])
@@ -88,6 +92,8 @@ import Testing
         #expect(InProgress.merge.proceed == .continueMerge)
         #expect(InProgress.rebase.abort == .abortRebase)
         #expect(InProgress.rebase.proceed == .continueRebase)
+        #expect(InProgress.cherryPick.abort == .abortCherryPick)
+        #expect(InProgress.revert.proceed == .continueRevert)
     }
 }
 
@@ -118,6 +124,13 @@ import Testing
         #expect(Fuzzy.score("xyz", in: "home/gymplan") == nil)
         #expect(Fuzzy.score("gymplanx", in: "gymplan") == nil)
         #expect(Fuzzy.score("", in: "anything") == 0)
+    }
+
+    @Test func agreesWithFirstMatchOnNonMatchesAndShortInputs() {
+        #expect(Fuzzy.score("ab", in: "ba") == nil)
+        #expect(Fuzzy.score("a", in: "a") != nil)
+        #expect(Fuzzy.score("aa", in: "a") == nil)
+        #expect(Fuzzy.score("aa", in: "aba") != nil)
     }
 
     @Test func ranksTighterAndShorterMatchesHigher() throws {

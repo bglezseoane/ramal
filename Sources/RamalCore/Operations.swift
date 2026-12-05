@@ -25,8 +25,12 @@ public enum GitOperation: Hashable, Sendable {
     case rebase(onto: String)
     case abortMerge
     case abortRebase
+    case abortCherryPick
+    case abortRevert
     case continueMerge
     case continueRebase
+    case continueCherryPick
+    case continueRevert
 
     public var arguments: [String] {
         switch self {
@@ -63,6 +67,12 @@ public enum GitOperation: Hashable, Sendable {
             }
             return ["push"] + (setUpstream ? ["--set-upstream"] : []) + lease + [remote, refspec]
         case .merge(let branch):
+            // A full ref cannot be mistaken for a tag of the same name, but git
+            // would then put the full ref in the message; write the usual one.
+            for (prefix, kind) in [(Branch.localPrefix, "branch"), (Branch.remotePrefix, "remote-tracking branch")]
+            where branch.hasPrefix(prefix) {
+                return ["merge", "--no-edit", "-m", "Merge \(kind) '\(branch.dropFirst(prefix.count))'", branch]
+            }
             return ["merge", "--no-edit", branch]
         case .rebase(let onto):
             return ["rebase", onto]
@@ -74,6 +84,14 @@ public enum GitOperation: Hashable, Sendable {
             return ["merge", "--continue"]
         case .continueRebase:
             return ["rebase", "--continue"]
+        case .abortCherryPick:
+            return ["cherry-pick", "--abort"]
+        case .abortRevert:
+            return ["revert", "--abort"]
+        case .continueCherryPick:
+            return ["cherry-pick", "--continue"]
+        case .continueRevert:
+            return ["revert", "--continue"]
         }
     }
 
@@ -90,7 +108,34 @@ public enum GitOperation: Hashable, Sendable {
 public enum InProgress: Hashable, Sendable {
     case merge
     case rebase
+    case cherryPick
+    case revert
 
-    public var abort: GitOperation { self == .merge ? .abortMerge : .abortRebase }
-    public var proceed: GitOperation { self == .merge ? .continueMerge : .continueRebase }
+    public var abort: GitOperation {
+        switch self {
+        case .merge: return .abortMerge
+        case .rebase: return .abortRebase
+        case .cherryPick: return .abortCherryPick
+        case .revert: return .abortRevert
+        }
+    }
+
+    public var proceed: GitOperation {
+        switch self {
+        case .merge: return .continueMerge
+        case .rebase: return .continueRebase
+        case .cherryPick: return .continueCherryPick
+        case .revert: return .continueRevert
+        }
+    }
+
+    /// What is under way, for a banner: "A merge is in progress".
+    public var noun: String {
+        switch self {
+        case .merge: return "merge"
+        case .rebase: return "rebase"
+        case .cherryPick: return "cherry-pick"
+        case .revert: return "revert"
+        }
+    }
 }

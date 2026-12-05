@@ -156,12 +156,116 @@ final class Sandbox {
         #expect(try await box.repo.uniqueCommitCount(ofRef: "refs/remotes/origin/main") == 0)
     }
 
+    @Test func remoteDefaultBranchCountIgnoresTheRemoteHeadPointer() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        try await Git.run(["remote", "set-head", "origin", "main"], in: box.work)
+        try await box.commitOnRemote("theirs")
+        try await box.repo.run(.fetch)
+        #expect(try await box.repo.uniqueCommitCount(ofRef: "refs/remotes/origin/main") == 1)
+    }
+
+    @Test func historyAndPatchIgnoreUserDisplaySettings() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        try await Git.run(["config", "color.diff", "always"], in: box.work)
+        try await Git.run(["config", "color.ui", "always"], in: box.work)
+        try await Git.run(["config", "log.showSignature", "true"], in: box.work)
+        let commits = try await box.repo.commits(limit: 5)
+        #expect(commits.allSatisfy { $0.hash.count == 40 })
+        let patch = try await box.repo.show(try #require(commits.first).hash)
+        #expect(!patch.contains("\u{1b}"))
+    }
+
+    @Test func signedCommitsParseWhenSignaturesAreShown() async throws {
+        let box = try await Sandbox()
+        let key = box.root.appendingPathComponent("key")
+        try await Subprocess.run("/usr/bin/ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key.path], in: box.root)
+        let signers = box.root.appendingPathComponent("signers")
+        let publicKey = try String(contentsOf: key.appendingPathExtension("pub"), encoding: .utf8)
+        try ("test@example.com " + publicKey).write(to: signers, atomically: true, encoding: .utf8)
+        for (name, value) in [("gpg.format", "ssh"), ("user.signingkey", key.path), ("commit.gpgsign", "true"),
+                              ("gpg.ssh.allowedSignersFile", signers.path), ("log.showSignature", "true")] {
+            try await Git.run(["config", name, value], in: box.work)
+        }
+        try await box.commit("signed")
+        let commits = try await box.repo.commits(limit: 5)
+        #expect(commits.map(\.subject) == ["signed"])
+        #expect(commits.allSatisfy { $0.hash.count == 40 })
+    }
+
+    @Test func branchOperationsAreNotFooledByTagsOrLookalikeBranches() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        // A tag and a branch both called `release`, the tag on an older commit.
+        try await Git.run(["tag", "release"], in: box.work)
+        try await box.repo.run(.create(name: "release", from: "main", checkout: true))
+        try await box.commit("release fix", file: "fix.txt")
+        try await box.repo.run(.checkout("main"))
+        try await box.repo.run(.merge("refs/heads/release"))
+        #expect(try await box.repo.commits(of: "main", limit: 1).first?.subject == "release fix")
+
+        // A local branch that looks like the remote-tracking one.
+        try await box.commitOnRemote("theirs")
+        try await box.repo.run(.fetch)
+        try await Git.run(["branch", "origin/main", "refs/heads/release"], in: box.work)
+        try await Git.run(["reset", "--hard", "HEAD~1"], in: box.work)
+        try await box.repo.run(.fastForwardHead(upstream: "refs/remotes/origin/main"))
+        #expect(try await box.repo.commits(of: "main", limit: 1).first?.subject == "theirs")
+    }
+
+    @Test func mergeOfAFullRefWritesTheUsualMessage() {
+        #expect(GitOperation.merge("refs/heads/feature").arguments
+            == ["merge", "--no-edit", "-m", "Merge branch 'feature'", "refs/heads/feature"])
+        #expect(GitOperation.merge("refs/remotes/origin/x").arguments
+            == ["merge", "--no-edit", "-m", "Merge remote-tracking branch 'origin/x'", "refs/remotes/origin/x"])
+    }
+
+    @Test func cherryPickAndRevertConflictsAreReported() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        try await box.repo.run(.create(name: "other", from: "main", checkout: true))
+        try await box.commit("theirs", content: "theirs")
+        let theirs = try #require(try await box.branch("other")).hash
+        try await box.repo.run(.checkout("main"))
+        try await box.commit("ours", content: "ours")
+
+        await #expect(throws: GitError.self) { try await Git.run(["cherry-pick", theirs], in: box.work) }
+        #expect(await box.repo.inProgress() == .cherryPick)
+        try await box.repo.run(.abortCherryPick)
+        #expect(await box.repo.inProgress() == nil)
+
+        let ours = try #require(try await box.branch("main")).hash
+        try await box.commit("again", content: "again")
+        await #expect(throws: GitError.self) { try await Git.run(["revert", "--no-edit", ours], in: box.work) }
+        #expect(await box.repo.inProgress() == .revert)
+        try await box.repo.run(InProgress.revert.abort)
+        #expect(await box.repo.inProgress() == nil)
+    }
+
+    @Test func errorsNameTheGitSubcommand() async throws {
+        let box = try await Sandbox()
+        do {
+            try await box.repo.run(.checkout("nope"))
+            Issue.record("expected a refusal")
+        } catch let error as GitError {
+            #expect(error.command == "git switch nope")
+        }
+    }
+
+    @Test func postCloneCommandsCannotPromptOrOpenAnEditor() async throws {
+        let box = try await Sandbox()
+        let output = try await Shell.run(
+            Template.Rendered(command: "printf '%s %s' \"$GIT_TERMINAL_PROMPT\" \"$GIT_EDITOR\"", environment: [:]), in: box.work)
+        #expect(output == "0 true")
+    }
+
     @Test func fastForwardsTheCheckedOutBranch() async throws {
         let box = try await Sandbox()
         try await box.seed()
         try await box.commitOnRemote("theirs")
         try await box.repo.run(.fetch)
-        try await box.repo.run(.fastForwardHead(upstream: "origin/main"))
+        try await box.repo.run(.fastForwardHead(upstream: "refs/remotes/origin/main"))
         #expect(try await box.branch("main")?.behind == 0)
     }
 

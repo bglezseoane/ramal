@@ -78,10 +78,20 @@ public enum Subprocess {
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
                 .joined(separator: "\n")
-            let command = ([URL(fileURLWithPath: executable).lastPathComponent] + arguments.prefix(2)).joined(separator: " ")
+            let command = commandName(executable, arguments)
             throw GitError(command: command, message: message, status: process.terminationStatus)
         }
         return stdout
+    }
+
+    /// A short name for errors: `git switch nope`, skipping `env` and `-c` options.
+    static func commandName(_ executable: String, _ arguments: [String]) -> String {
+        let program = URL(fileURLWithPath: executable).lastPathComponent
+        var words = program == "env" ? arguments[...] : ([program] + arguments)[...]
+        guard let first = words.popFirst() else { return program }
+        // Only the `-c key=value` pairs before the subcommand are git's own.
+        while words.first == "-c" { words = words.dropFirst(2) }
+        return ([first] + words.prefix(2)).joined(separator: " ")
     }
 }
 
@@ -105,6 +115,9 @@ public enum Shell {
     /// Runs a rendered command line through the user's login shell.
     @discardableResult
     public static func run(_ rendered: Template.Rendered, in directory: URL) async throws -> String {
-        try await Subprocess.run("/bin/zsh", ["-lc", rendered.command], in: directory, environment: rendered.environment)
+        // Git run by the command must not wait for input either.
+        try await Subprocess.run(
+            "/bin/zsh", ["-lc", rendered.command], in: directory,
+            environment: Git.environment.merging(rendered.environment) { _, value in value })
     }
 }

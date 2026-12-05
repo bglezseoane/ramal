@@ -77,7 +77,8 @@ public enum Branches {
     public static let arguments = ["for-each-ref", "--format=" + format, "refs/heads", "refs/remotes"]
 
     public static func parse(_ output: String) -> [Branch] {
-        output.split(whereSeparator: \.isNewline).compactMap { line in
+        // Only `\n` ends a line: subjects may hold other Unicode line breaks.
+        output.split(separator: "\n").compactMap { line in
             let fields = line.split(separator: separator, omittingEmptySubsequences: false).map(String.init)
             guard fields.count >= 7 else { return nil }
             let ref = fields[0]

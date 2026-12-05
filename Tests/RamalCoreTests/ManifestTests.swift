@@ -58,6 +58,17 @@ import Testing
         #expect(try Manifest.parse(text).map(\.path) == ["abs/ok", "fine/repo"])
     }
 
+    @Test func tabSeparatedRowWithEmptyFirstFieldKeepsItsColumns() throws {
+        let text = "team\tpath\turl\n\ta/b\tgit@x:me/b.git\n"
+        let repos = try Manifest.parse(text, format: ManifestFormat(delimiter: "\t", pathColumn: "path", urlColumn: "url"))
+        #expect(repos == [CatalogRepo(path: "a/b", url: "git@x:me/b.git", metadata: [MetadataField(key: "team", value: "")])])
+    }
+
+    @Test func topLevelRepoHasNoGroupAndEmptyPathDoesNotTrap() {
+        #expect(CatalogRepo(path: "top", url: nil).group == "")
+        #expect(CatalogRepo(path: "", url: nil).group == "")
+    }
+
     @Test func singleColumnManifestHasNoURL() throws {
         let repos = try Manifest.parse("path\nx/y\n")
         #expect(repos == [CatalogRepo(path: "x/y", url: nil)])

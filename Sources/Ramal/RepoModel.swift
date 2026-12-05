@@ -321,15 +321,15 @@ final class RepoModel {
     }
 
     func merge(_ branch: Branch) {
-        run([.merge(branch.name)], label: "Merging \(branch.name)")
+        run([.merge(branch.ref)], label: "Merging \(branch.name)")
     }
 
     func rebase(onto branch: Branch) {
-        run([.rebase(onto: branch.name)], label: "Rebasing onto \(branch.name)")
+        run([.rebase(onto: branch.ref)], label: "Rebasing onto \(branch.name)")
     }
 
     func setUpstream(_ branch: Branch, to upstream: Branch) {
-        run([.setUpstream(branch: branch.name, upstream: upstream.name)], label: "Setting upstream")
+        run([.setUpstream(branch: branch.name, upstream: upstream.ref)], label: "Setting upstream")
     }
 
     func create(name: String, from: String, checkout: Bool) {
@@ -391,12 +391,12 @@ final class RepoModel {
 
     func merge(_ drop: BranchDrop) {
         let switching: [GitOperation] = drop.target.isHead ? [] : [.checkout(drop.target.name)]
-        run(switching + [.merge(drop.source.name)], label: "Merging \(drop.source.name) into \(drop.target.name)")
+        run(switching + [.merge(drop.source.ref)], label: "Merging \(drop.source.name) into \(drop.target.name)")
     }
 
     func rebase(_ drop: BranchDrop) {
         let switching: [GitOperation] = drop.source.isHead ? [] : [.checkout(drop.source.name)]
-        run(switching + [.rebase(onto: drop.target.name)], label: "Rebasing \(drop.source.name) onto \(drop.target.name)")
+        run(switching + [.rebase(onto: drop.target.ref)], label: "Rebasing \(drop.source.name) onto \(drop.target.name)")
     }
 
     // MARK: In progress

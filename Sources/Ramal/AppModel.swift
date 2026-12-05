@@ -336,9 +336,9 @@ final class AppModel {
         let steps = Dictionary(grouping: eligible, by: \.repoPath).sorted { $0.key < $1.key }.compactMap { path, items -> BulkRun.Step? in
             guard let repo = repo(path), let url = url(for: repo) else { return nil }
             let operations: [GitOperation] = items.compactMap { item in
-                guard let upstreamRef = item.branch.upstreamRef, let upstream = item.branch.upstream else { return nil }
+                guard let upstreamRef = item.branch.upstreamRef else { return nil }
                 return item.branch.isHead
-                    ? .fastForwardHead(upstream: upstream)
+                    ? .fastForwardHead(upstream: upstreamRef)
                     : .fastForward(local: item.branch.name, upstreamRef: upstreamRef)
             }
             return BulkRun.Step(

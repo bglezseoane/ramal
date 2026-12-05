@@ -48,9 +48,7 @@ public struct CatalogRepo: Identifiable, Hashable, Sendable {
 
     /// Path without the final component, or an empty string at the top level.
     public var group: String {
-        var parts = path.split(separator: "/")
-        parts.removeLast()
-        return parts.joined(separator: "/")
+        path.split(separator: "/").dropLast().joined(separator: "/")
     }
 
     /// All columns by name, for templates.
@@ -77,9 +75,11 @@ public enum ManifestError: Error, Equatable, LocalizedError {
 public enum Manifest {
     /// Parses a delimited text file whose first non-blank line is a header.
     public static func parse(_ text: String, format: ManifestFormat = ManifestFormat()) throws -> [CatalogRepo] {
+        // Lines are not trimmed as a whole: with a tab delimiter, a leading tab
+        // is an empty first field. Each field is trimmed instead.
         let lines = text.split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
+            .map(String.init)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         guard let headerLine = lines.first else { throw ManifestError.empty }
         let header = fields(headerLine, format.delimiter)
 

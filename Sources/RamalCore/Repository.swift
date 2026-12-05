@@ -29,7 +29,9 @@ public struct Repository: Hashable, Sendable {
     /// A page of history, newest first. With `ref` it is the history of that
     /// ref; without, of every branch plus HEAD.
     public func commits(of ref: String? = nil, skip: Int = 0, limit: Int) async throws -> [Commit] {
-        var arguments = ["log", "--date-order", "--skip=\(skip)", "-n", "\(limit)", "--format=" + Commits.format]
+        // `--no-show-signature`: `log.showSignature` would print lines into the records.
+        var arguments = ["log", "--no-show-signature", "--no-color", "--date-order", "--skip=\(skip)", "-n", "\(limit)",
+                         "--format=" + Commits.format]
         if let ref {
             arguments.append(ref)
         } else {
@@ -43,7 +45,8 @@ public struct Repository: Hashable, Sendable {
 
     /// Summary and patch of a commit, as plain text.
     public func show(_ hash: String) async throws -> String {
-        try await Git.run(["show", "--format=", "--stat", "--patch", hash, "--"], in: url)
+        // `--no-color`: a user's `color.diff=always` outranks `color.ui=never`.
+        try await Git.run(["show", "--no-show-signature", "--no-color", "--format=", "--stat", "--patch", hash, "--"], in: url)
     }
 
     /// Number of commits reachable from a local branch and from no other
@@ -58,7 +61,9 @@ public struct Repository: Hashable, Sendable {
         // `--exclude` patterns are relative to the namespace `--branches` or `--remotes` lists.
         let short = ["refs/heads/", "refs/remotes/"].first { ref.hasPrefix($0) }.map { String(ref.dropFirst($0.count)) } ?? ref
         let output = try await Git.run(
-            ["rev-list", "--count", ref, "--not", "--exclude=" + short, "--branches", "--exclude=" + short, "--remotes"], in: url)
+            // `*/HEAD`: `refs/remotes/origin/HEAD` points at the default branch and would cover it.
+            ["rev-list", "--count", ref, "--not", "--exclude=" + short, "--branches",
+             "--exclude=" + short, "--exclude=*/HEAD", "--remotes"], in: url)
         // Deleting relies on this number: never read garbage as "nothing lost".
         guard let count = Int(output.trimmingCharacters(in: .whitespacesAndNewlines)) else {
             throw GitError(command: "git rev-list", message: "Unexpected output from git rev-list: \(output)", status: 0)
@@ -77,6 +82,8 @@ public struct Repository: Hashable, Sendable {
         let has = { FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path) }
         if has("rebase-merge") || has("rebase-apply") { return .rebase }
         if has("MERGE_HEAD") { return .merge }
+        if has("CHERRY_PICK_HEAD") { return .cherryPick }
+        if has("REVERT_HEAD") { return .revert }
         return nil
     }
 

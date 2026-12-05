@@ -26,8 +26,8 @@ public enum Commits {
 
     public static func parse(_ output: String) -> [Commit] {
         output.split(separator: "\u{1e}").compactMap { record in
-            let fields = record.trimmingCharacters(in: .newlines)
-                .split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
+            let fields = record.trimmingCharacters(in: CharacterSet(charactersIn: "\n"))
+                .split(separator: "\u{1f}", maxSplits: 4, omittingEmptySubsequences: false).map(String.init)
             guard fields.count >= 5, !fields[0].isEmpty else { return nil }
             return Commit(
                 hash: fields[0],

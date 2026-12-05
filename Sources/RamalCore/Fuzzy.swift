@@ -11,6 +11,10 @@ public enum Fuzzy {
         let haystack = Array(text.lowercased())
 
         guard needle.count <= haystack.count else { return nil }
+        // Cheap rejection first: most items in a list do not match at all.
+        var next = 0
+        for character in haystack where next < needle.count && character == needle[next] { next += 1 }
+        guard next == needle.count else { return nil }
 
         // Best alignment, not the first one: best[i] is the top score with the
         // needle so far matched and its last character at haystack index i.
@@ -27,8 +31,9 @@ public enum Fuzzy {
                     next[index] = gain
                     continue
                 }
-                let adjacent = index >= 1 ? best[index - 1].map { $0 + 15 } : nil
-                if let previous = [gapped, adjacent].compactMap({ $0 }).max() { next[index] = previous + gain }
+                var previous = gapped
+                if index >= 1, let adjacent = best[index - 1] { previous = max(previous ?? Int.min, adjacent + 15) }
+                if let previous { next[index] = previous + gain }
             }
             best = next
         }
