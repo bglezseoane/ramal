@@ -87,6 +87,8 @@ final class RepoModel {
     /// asks for the next page again when a reload replaces the rows.
     private(set) var rowsGeneration = 0
     @ObservationIgnored private var loadingMore = false
+    @ObservationIgnored private var refreshing = false
+    @ObservationIgnored private var refreshAgain = false
     @ObservationIgnored private var watcher: Watcher?
     @ObservationIgnored private var operationTask: Task<String?, Never>?
 
@@ -131,7 +133,23 @@ final class RepoModel {
     }
 
     /// Reads status and branches again, and history if any tip moved.
+    /// One at a time: a refresh asked for while one runs makes it read again
+    /// once it ends, so an older read never lands after a newer one.
     func refresh() async {
+        if refreshing {
+            refreshAgain = true
+            return
+        }
+        refreshing = true
+        defer { refreshing = false }
+        repeat {
+            refreshAgain = false
+            await refreshOnce()
+        } while refreshAgain
+    }
+
+    private func refreshOnce() async {
+        guard let ticket = app?.beginRead() else { return }
         do {
             async let freshStatus = repository.status()
             async let freshBranches = repository.branches()
@@ -143,7 +161,7 @@ final class RepoModel {
                 refsByHash = Dictionary(grouping: branches, by: \.hash)
             }
             if progress != inProgress { inProgress = progress }
-            app?.update(repo.path, .ready(status, branches))
+            app?.update(repo.path, .ready(status, branches), readAt: ticket)
 
             let key = branches.map { $0.ref + $0.hash }.joined(separator: " ") + (status.oid ?? "")
             if key != historyKey || !historyLoaded {

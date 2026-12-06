@@ -62,6 +62,8 @@ final class AppModel {
     /// refusal, if any) is still there on coming back.
     @ObservationIgnored private var parked: [String: RepoModel] = [:]
     @ObservationIgnored private var cloneTasks: [String: Task<Void, Never>] = [:]
+    /// Keeps a scan that read a repo early from overwriting a later refresh of it.
+    @ObservationIgnored private var freshness = Freshness<String>()
 
     init() {
         let center = NotificationCenter.default
@@ -178,21 +180,22 @@ final class AppModel {
         let known = Set(repos.map(\.path))
         snapshots = snapshots.filter { known.contains($0.key) }
 
-        var pending = repos.map { ($0.path, root.appendingPathComponent($0.path)) }[...]
-        var batch: [String: RepoSnapshot] = [:]
-        await withTaskGroup(of: (String, RepoSnapshot).self) { group in
+        // Tickets taken up front, before any read starts: never later than the read.
+        var pending = repos.map { ($0.path, root.appendingPathComponent($0.path), beginRead()) }[...]
+        var batch: [String: (ticket: Int, snapshot: RepoSnapshot)] = [:]
+        await withTaskGroup(of: (String, Int, RepoSnapshot).self) { group in
             func addNext() {
-                guard let (path, url) = pending.popFirst() else { return }
-                group.addTask { (path, await AppModel.snapshot(at: url)) }
+                guard let (path, url, ticket) = pending.popFirst() else { return }
+                group.addTask { (path, ticket, await AppModel.snapshot(at: url)) }
             }
             for _ in 0..<6 { addNext() }
-            for await (path, snapshot) in group {
+            for await (path, ticket, snapshot) in group {
                 guard generation == catalogGeneration else {
                     rescanRequested = true
                     group.cancelAll()
                     return
                 }
-                batch[path] = snapshot
+                batch[path] = (ticket, snapshot)
                 if batch.count >= 24 { flush(&batch) }
                 addNext()
             }
@@ -200,20 +203,29 @@ final class AppModel {
         if generation == catalogGeneration { flush(&batch) }
     }
 
-    private func flush(_ batch: inout [String: RepoSnapshot]) {
-        for (path, snapshot) in batch where snapshots[path] != snapshot {
-            snapshots[path] = snapshot
+    private func flush(_ batch: inout [String: (ticket: Int, snapshot: RepoSnapshot)]) {
+        for (path, read) in batch where freshness.accept(path, readAt: read.ticket) && snapshots[path] != read.snapshot {
+            snapshots[path] = read.snapshot
         }
         batch = [:]
         openSelection()
     }
 
-    func refresh(_ path: String) async {
-        guard let repo = repo(path), let url = url(for: repo) else { return }
-        update(path, await AppModel.snapshot(at: url))
+    /// A ticket to take before reading a repo, for `update(_:_:readAt:)`.
+    func beginRead() -> Int {
+        freshness.begin()
     }
 
-    func update(_ path: String, _ snapshot: RepoSnapshot) {
+    func refresh(_ path: String) async {
+        guard let repo = repo(path), let url = url(for: repo) else { return }
+        let ticket = beginRead()
+        update(path, await AppModel.snapshot(at: url), readAt: ticket)
+    }
+
+    /// Stores what a read that began at `ticket` found, unless a read that
+    /// began later already stored its own.
+    func update(_ path: String, _ snapshot: RepoSnapshot, readAt ticket: Int) {
+        guard freshness.accept(path, readAt: ticket) else { return }
         if snapshots[path] != snapshot { snapshots[path] = snapshot }
         openSelection()
     }
