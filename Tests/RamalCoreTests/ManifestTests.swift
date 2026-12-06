@@ -69,6 +69,12 @@ import Testing
         #expect(CatalogRepo(path: "", url: nil).group == "")
     }
 
+    @Test func topGroupIsTheFirstFolderOfTheGroup() {
+        #expect(CatalogRepo(path: "work/_archived/old", url: nil).topGroup == "work")
+        #expect(CatalogRepo(path: "home/app", url: nil).topGroup == "home")
+        #expect(CatalogRepo(path: "top", url: nil).topGroup == "")
+    }
+
     @Test func singleColumnManifestHasNoURL() throws {
         let repos = try Manifest.parse("path\nx/y\n")
         #expect(repos == [CatalogRepo(path: "x/y", url: nil)])

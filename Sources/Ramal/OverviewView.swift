@@ -7,18 +7,24 @@ struct OverviewView: View {
 
     /// Kinds shown; empty means all of them.
     @State private var kinds: Set<AttentionState.Kind> = []
+    /// Top-level group shown; nil means all of them.
+    @State private var group: String?
     @State private var selection = Set<AttentionItem.ID>()
     @State private var sortOrder = [KeyPathComparator(\AttentionItem.rank), KeyPathComparator(\AttentionItem.repoPath)]
 
     var body: some View {
-        let all = model.attentionItems
+        let everywhere = model.attentionItems
+        let all = everywhere.filter { group == nil || $0.repo.topGroup == group }
         let items = all
             .filter { kinds.isEmpty || !$0.kinds.isDisjoint(with: kinds) }
             .sorted(using: sortOrder)
         let targets = selection.isEmpty ? items : items.filter { selection.contains($0.id) }
 
         VStack(spacing: 0) {
-            filters(all)
+            HStack(spacing: 0) {
+                filters(all)
+                groupPicker(everywhere)
+            }
             Divider()
             if items.isEmpty {
                 empty(all)
@@ -80,6 +86,25 @@ struct OverviewView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
+        }
+    }
+
+    /// Narrows the table to one top-level group of the catalog.
+    private func groupPicker(_ everywhere: [AttentionItem]) -> some View {
+        let groups = Set(everywhere.map(\.repo.topGroup)).sorted()
+        return Picker("Group", selection: $group) {
+            Text("All Groups").tag(String?.none)
+            Divider()
+            ForEach(groups, id: \.self) { name in
+                Text(name.isEmpty ? "Top Level" : name).tag(String?.some(name))
+            }
+        }
+        .labelsHidden()
+        .fixedSize()
+        .padding(.horizontal, 14)
+        .onChange(of: group) { selection = [] }
+        .onChange(of: groups) { _, groups in
+            if let group, !groups.contains(group) { self.group = nil }
         }
     }
 

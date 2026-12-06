@@ -23,6 +23,7 @@ struct PaletteView: View {
         ""
         #endif
     }
+    private static let rowHeight: CGFloat = 28
     @State private var index = 0
     @FocusState private var focused: Bool
 
@@ -67,7 +68,8 @@ struct PaletteView: View {
                             }
                             .padding(6)
                         }
-                        .frame(maxHeight: 340)
+                        // A scroll view takes all the height it may: give it what its rows need.
+                        .frame(height: min(340, CGFloat(items.count) * PaletteView.rowHeight + 12))
                         .onChange(of: index) { _, position in proxy.scrollTo(position) }
                     }
                 }
@@ -96,7 +98,7 @@ struct PaletteView: View {
                 .lineLimit(1)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .frame(height: PaletteView.rowHeight)
         .foregroundStyle(selected ? Color.white : Color.primary)
         .background(selected ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .contentShape(Rectangle())

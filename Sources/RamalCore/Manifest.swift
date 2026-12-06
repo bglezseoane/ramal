@@ -51,6 +51,12 @@ public struct CatalogRepo: Identifiable, Hashable, Sendable {
         path.split(separator: "/").dropLast().joined(separator: "/")
     }
 
+    /// First folder of `group`, or an empty string at the top level.
+    public var topGroup: String {
+        let parts = path.split(separator: "/")
+        return parts.count > 1 ? String(parts[0]) : ""
+    }
+
     /// All columns by name, for templates.
     public func values(pathColumn: String, urlColumn: String) -> [String: String] {
         var values = Dictionary(metadata.map { ($0.key, $0.value) }, uniquingKeysWith: { first, _ in first })
