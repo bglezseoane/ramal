@@ -89,6 +89,44 @@ public struct Repository: Hashable, Sendable {
         return nil
     }
 
+    // MARK: Conflicts
+
+    /// The paths in conflict, in git's order.
+    public func conflicts() async throws -> [ConflictFile] {
+        Conflicts.parse(try await Git.run(Conflicts.arguments, in: url))
+    }
+
+    /// Larger files are resolved whole or in an editor.
+    public static let conflictTextLimit = 2_000_000
+
+    /// The working file of a conflict as text, to look for its blocks; nil
+    /// for what cannot be shown as text (a link, a binary, a huge file).
+    public func conflictText(of file: ConflictFile) -> String? {
+        guard file.isRegularFile,
+              let data = try? Data(contentsOf: url.appendingPathComponent(file.path)),
+              data.count <= Repository.conflictTextLimit
+        else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// Writes the resolved text over the working file, in place so its mode
+    /// stays, and only if the file still holds `original`.
+    public func writeResolved(_ text: String, to path: String, replacing original: String) throws {
+        let file = url.appendingPathComponent(path)
+        guard try Data(contentsOf: file) == Data(original.utf8) else { throw ConflictError.changedOnDisk(path) }
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: 0)
+        try handle.write(contentsOf: Data(text.utf8))
+    }
+
+    /// The working tree `folder` belongs to; nil when it is not in one.
+    public static func topLevel(of folder: URL) async -> URL? {
+        guard let output = try? await Git.run(["rev-parse", "--show-toplevel"], in: folder) else { return nil }
+        let path = output.hasSuffix("\n") ? String(output.dropLast()) : output
+        return path.isEmpty ? nil : URL(fileURLWithPath: path)
+    }
+
     @discardableResult
     public func run(_ operation: GitOperation) async throws -> String {
         try await Git.run(operation.arguments, in: url, timeout: Git.localTimeout, network: operation.usesNetwork)

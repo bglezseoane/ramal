@@ -31,9 +31,25 @@ public enum GitOperation: Hashable, Sendable {
     case continueRebase
     case continueCherryPick
     case continueRevert
+    /// Replaces a conflicted file with one side's version. Does not stage it.
+    case takeSide(ConflictSide, path: String)
+    /// Stages a path: for a conflicted one, that marks it resolved.
+    case stage(path: String)
+    /// Resolves a conflicted path by deleting it.
+    case remove(path: String)
+    /// Puts a resolved path back in conflict, markers and all.
+    case restoreConflict(path: String)
 
     public var arguments: [String] {
         switch self {
+        case .takeSide(let side, let path):
+            return ["checkout", side == .ours ? "--ours" : "--theirs", "--", path]
+        case .stage(let path):
+            return ["add", "--", path]
+        case .remove(let path):
+            return ["rm", "--quiet", "--", path]
+        case .restoreConflict(let path):
+            return ["checkout", "--merge", "--", path]
         case .checkout(let branch):
             return ["switch", branch]
         case .checkoutRemote(let branch):

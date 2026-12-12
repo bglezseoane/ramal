@@ -15,6 +15,8 @@ public struct RepoStatus: Equatable, Sendable {
     public var behind = 0
     /// Number of changed, conflicted or untracked paths.
     public var changes = 0
+    /// How many of those are paths in conflict.
+    public var conflicts = 0
 
     public init() {}
 
@@ -46,6 +48,7 @@ public struct RepoStatus: Equatable, Sendable {
                 }
             } else if let first = line.first, "12u?".contains(first) {
                 status.changes += 1
+                if first == "u" { status.conflicts += 1 }
             }
         }
         return status
