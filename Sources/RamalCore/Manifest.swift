@@ -49,13 +49,22 @@ public struct CatalogRepo: Identifiable, Hashable, Sendable {
 
     /// Path without the final component, or an empty string at the top level.
     public var group: String {
-        path.split(separator: "/").dropLast().joined(separator: "/")
+        isOpened ? "" : path.split(separator: "/").dropLast().joined(separator: "/")
     }
 
     /// First folder of `group`, or an empty string at the top level.
     public var topGroup: String {
         let parts = path.split(separator: "/")
-        return parts.count > 1 ? String(parts[0]) : ""
+        return parts.count > 1 && !isOpened ? String(parts[0]) : ""
+    }
+
+    /// A repository outside the catalog, opened by its folder: its path is
+    /// absolute, which a manifest or discovered path never is.
+    public var isOpened: Bool { path.hasPrefix("/") }
+
+    /// Where the repository is, or would be once cloned.
+    public func location(root: URL?) -> URL? {
+        isOpened ? URL(fileURLWithPath: path) : root?.appendingPathComponent(path)
     }
 
     /// All columns by name, for templates.
