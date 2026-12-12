@@ -1,5 +1,7 @@
 # Ramal
 
+<img src="Resources/Ramal.png" alt="Ramal icon: a branch line leaving the main line" width="128">
+
 A native macOS Git client that starts from a catalog of repositories and is
 built around branches: see them, and operate on them, in one repository or
 across all of them at once.
@@ -78,7 +80,7 @@ Requires macOS 14 or later and a Swift 6 toolchain. No other dependencies.
 swift build                 # debug build
 swift run Ramal             # run without bundling
 ./scripts/bundle.sh         # release build → build/Ramal.app
-swift scripts/make-icon.swift   # regenerate Resources/Ramal.icns
+swift scripts/make-icon.swift   # regenerate Resources/Ramal.icns and Ramal.png
 ```
 
 ## Test

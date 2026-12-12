@@ -1,4 +1,4 @@
-// Draws the app icon and writes Resources/Ramal.icns.
+// Draws the app icon and writes Resources/Ramal.icns and Resources/Ramal.png.
 // Usage: swift scripts/make-icon.swift   (from the repository root)
 //
 // A railway turnout: the branch line (orange) leaves the main line (blue).
@@ -106,6 +106,8 @@ for points in [16, 32, 128, 256, 512] {
         try png.write(to: iconset.appendingPathComponent(name))
     }
 }
+// For the README.
+try draw(256).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "Resources/Ramal.png"))
 let tool = Process()
 tool.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
 tool.arguments = ["-c", "icns", iconset.path, "-o", "Resources/Ramal.icns"]
