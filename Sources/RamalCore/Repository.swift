@@ -89,6 +89,34 @@ public struct Repository: Hashable, Sendable {
         return nil
     }
 
+    // MARK: Uncommitted changes
+
+    /// The paths with changes that are not committed, in git's order.
+    /// Paths in conflict are not among them: see `conflicts()`.
+    public func changes() async throws -> [ChangedFile] {
+        Changes.parse(try await Git.run(Conflicts.arguments, in: url))
+    }
+
+    /// What is not committed in a file, staged or not, as a patch; a line
+    /// of explanation when there is no text to show.
+    public func diff(of file: ChangedFile) async -> String {
+        if file.kind == .untracked {
+            if file.path.hasSuffix("/") { return "An untracked folder." }
+            guard let data = try? Data(contentsOf: url.appendingPathComponent(file.path)),
+                  data.count <= Repository.conflictTextLimit, let text = String(data: data, encoding: .utf8)
+            else { return "A binary or very large file: its content is not shown." }
+            return Changes.patch(ofNew: text)
+        }
+        // Before the first commit there is no HEAD to compare with, only the empty tree.
+        let base = await hasHead() ? "HEAD" : "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+        let paths = [file.originalPath, file.path].compactMap { $0 }
+        do {
+            return try await Git.run(["diff", "--no-color", "--no-ext-diff", "-M", base, "--"] + paths, in: url)
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     // MARK: Conflicts
 
     /// The paths in conflict, in git's order.

@@ -20,6 +20,9 @@ struct RepoView: View {
                     if !model.conflicts.isEmpty || !model.resolvedPaths.isEmpty {
                         ConflictList(model: model)
                     }
+                    if !model.changes.isEmpty {
+                        ChangeList(model: model)
+                    }
                     // A conflict being resolved takes the place of the history.
                     if let file = model.selectedConflictFile {
                         ConflictDetail(model: model, file: file)
@@ -27,8 +30,11 @@ struct RepoView: View {
                     } else {
                         GraphList(model: model)
                             .frame(minHeight: 160, idealHeight: 420)
-                        // The graph keeps the whole height until a commit is picked.
-                        if model.selectedCommit != nil {
+                        // The graph keeps the whole height until a change or a commit is picked.
+                        if let file = model.selectedChangeFile {
+                            ChangeDetail(model: model, file: file)
+                                .frame(minHeight: 110, idealHeight: 280)
+                        } else if model.selectedCommit != nil {
                             CommitDetailView(model: model)
                                 .frame(minHeight: 110, idealHeight: 280)
                         }

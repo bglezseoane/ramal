@@ -67,6 +67,10 @@ final class RepoModel {
     private(set) var conflictDocument: ConflictDocument?
     private(set) var choices: [ConflictDocument.Choice?] = []
     private(set) var detail: CommitDetail?
+    /// Paths with uncommitted changes, other than those in conflict.
+    private(set) var changes: [ChangedFile] = []
+    /// The patch of the selected change.
+    private(set) var changeDetail: (text: AttributedString, truncated: Bool)?
     /// Label of the operation running, if any.
     private(set) var busy: String?
     /// What git said when it refused, verbatim.
@@ -79,12 +83,29 @@ final class RepoModel {
         didSet { if onlySelectedBranch != oldValue { Task { await reloadHistory() } } }
     }
     var selectedCommit: String? {
-        didSet { if selectedCommit != oldValue { loadDetail() } }
+        didSet {
+            guard selectedCommit != oldValue else { return }
+            if selectedCommit != nil { selectedChange = nil }
+            loadDetail()
+        }
+    }
+    /// Path of the uncommitted change whose patch is shown under the history.
+    var selectedChange: String? {
+        didSet {
+            guard selectedChange != oldValue else { return }
+            if selectedChange != nil {
+                selectedCommit = nil
+                selectedConflict = nil
+            }
+            changeDetail = nil
+            loadChangeDetail()
+        }
     }
     /// Path of the conflict shown instead of the history.
     var selectedConflict: String? {
         didSet {
             guard selectedConflict != oldValue else { return }
+            if selectedConflict != nil { selectedChange = nil }
             conflictSource = nil
             loadConflictDocument()
         }
@@ -174,6 +195,7 @@ final class RepoModel {
             let (status, branches) = try await (freshStatus, freshBranches)
             let progress = await repository.inProgress()
             let conflicts = status.conflicts > 0 ? try await repository.conflicts() : []
+            let changes = status.changes > status.conflicts ? try await repository.changes() : []
             if status != self.status { self.status = status }
             if branches != self.branches {
                 self.branches = branches
@@ -181,6 +203,7 @@ final class RepoModel {
             }
             if progress != inProgress { inProgress = progress }
             update(conflicts)
+            update(changes)
             app?.update(repo.path, .ready(status, branches), readAt: ticket)
 
             let key = branches.map { $0.ref + $0.hash }.joined(separator: " ") + (status.oid ?? "")
@@ -508,6 +531,31 @@ final class RepoModel {
         let document = text.map(ConflictDocument.parse)
         conflictDocument = document?.blocks.isEmpty == false ? document : nil
         choices = Array(repeating: nil, count: conflictDocument?.blocks.count ?? 0)
+    }
+
+    // MARK: Uncommitted changes
+
+    var selectedChangeFile: ChangedFile? {
+        changes.first { $0.path == selectedChange }
+    }
+
+    private func update(_ files: [ChangedFile]) {
+        if files != changes { changes = files }
+        if selectedChange != nil, selectedChangeFile == nil {
+            selectedChange = nil
+        } else {
+            // The file may have been edited since its patch was read.
+            loadChangeDetail()
+        }
+    }
+
+    private func loadChangeDetail() {
+        guard let file = selectedChangeFile else { return }
+        Task {
+            let patch = await repository.diff(of: file)
+            let detail = await Task.detached { Patch.attributed(patch) }.value
+            if selectedChangeFile == file, changeDetail?.text != detail.0 { changeDetail = detail }
+        }
     }
 
     func take(_ side: ConflictSide, for file: ConflictFile) {
