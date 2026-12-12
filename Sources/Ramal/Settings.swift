@@ -18,7 +18,8 @@ enum Pref {
 struct Config: Equatable {
     var manifestPath = ""
     var rootPath = ""
-    var delimiter = ";"
+    /// Empty: detected from the manifest's header.
+    var delimiter = ""
     var pathColumn = ""
     var urlColumn = ""
     var postClone = ""
@@ -28,7 +29,7 @@ struct Config: Equatable {
         var config = Config()
         config.manifestPath = defaults.string(forKey: Pref.manifestPath) ?? ""
         config.rootPath = defaults.string(forKey: Pref.rootPath) ?? ""
-        config.delimiter = defaults.string(forKey: Pref.delimiter) ?? ";"
+        config.delimiter = defaults.string(forKey: Pref.delimiter) ?? ""
         config.pathColumn = defaults.string(forKey: Pref.pathColumn) ?? ""
         config.urlColumn = defaults.string(forKey: Pref.urlColumn) ?? ""
         config.postClone = defaults.string(forKey: Pref.postClone) ?? ""
@@ -56,7 +57,7 @@ struct Config: Equatable {
     }
 
     var format: ManifestFormat {
-        ManifestFormat(delimiter: delimiter.first ?? ";", pathColumn: pathColumn, urlColumn: urlColumn)
+        ManifestFormat(delimiter: delimiter.first, pathColumn: pathColumn, urlColumn: urlColumn)
     }
 }
 
@@ -65,7 +66,7 @@ struct SettingsView: View {
 
     @AppStorage(Pref.manifestPath) private var manifestPath = ""
     @AppStorage(Pref.rootPath) private var rootPath = ""
-    @AppStorage(Pref.delimiter) private var delimiter = ";"
+    @AppStorage(Pref.delimiter) private var delimiter = ""
     @AppStorage(Pref.pathColumn) private var pathColumn = ""
     @AppStorage(Pref.urlColumn) private var urlColumn = ""
     @AppStorage(Pref.postClone) private var postClone = ""
@@ -79,20 +80,18 @@ struct SettingsView: View {
                     PathField(path: $manifestPath, placeholder: "None chosen", directories: false)
                 }
                 LabeledContent("Root folder") {
-                    PathField(path: $rootPath, placeholder: "The manifest’s folder", directories: true)
+                    PathField(path: $rootPath, placeholder: manifestPath.isEmpty ? "None chosen" : "The manifest’s folder", directories: true)
                 }
             } header: {
                 Text("Catalog")
             } footer: {
-                Text("The manifest is a delimited text file with a header row. Each row is a repository; its path is relative to the root folder.")
+                Text("Without a manifest, Ramal lists the Git repositories it finds in the root folder, up to four folders down. A manifest is a delimited text file, such as a CSV, with a header row: each row is a repository, and its path is relative to the root folder.")
             }
 
-            Section("Columns") {
-                TextField("Delimiter", text: $delimiter)
-                    .frame(maxWidth: 160)
-                    .onChange(of: delimiter) { _, value in
-                        if value.count > 1 { delimiter = String(value.prefix(1)) }
-                    }
+            Section("Manifest columns") {
+                Picker("Delimiter", selection: $delimiter) {
+                    ForEach(delimiters, id: \.value) { Text($0.name).tag($0.value) }
+                }
                 Picker("Repository path", selection: $pathColumn) {
                     Text("First column").tag("")
                     ForEach(columns(including: pathColumn), id: \.self) { Text($0).tag($0) }
@@ -102,6 +101,7 @@ struct SettingsView: View {
                     ForEach(columns(including: urlColumn), id: \.self) { Text($0).tag($0) }
                 }
             }
+            .disabled(manifestPath.isEmpty)
 
             Section {
                 TextField("After cloning, run", text: $postClone, prompt: Text("Nothing"))
@@ -118,6 +118,12 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 560)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var delimiters: [(name: String, value: String)] {
+        var all = [("Automatic", ""), ("Comma", ","), ("Semicolon", ";"), ("Tab", "\t"), ("Vertical bar", "|")]
+        if !all.contains(where: { $0.1 == delimiter }) { all.append(("“\(delimiter)”", delimiter)) }
+        return all
     }
 
     private func columns(including current: String) -> [String] {

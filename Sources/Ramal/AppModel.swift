@@ -93,11 +93,18 @@ final class AppModel {
         }
     }
 
-    /// Reads the manifest again and rescans the repos.
+    /// Reads the catalog again and rescans the repos: the manifest's rows, or
+    /// without a manifest, the repos found in the root folder.
     func reload() {
         manifestWatcher = nil
         guard let url = config.manifestURL else {
             (repos, tree, header, snapshots, manifestError, manifestText) = ([], [], [], [:], nil, "")
+            if let root = config.rootURL {
+                Task {
+                    await discover(in: root)
+                    await scan()
+                }
+            }
             return
         }
         loadManifest(from: url)
@@ -121,6 +128,24 @@ final class AppModel {
         } catch {
             (repos, tree, manifestError) = ([], [], error.localizedDescription)
         }
+        dropMissingSelection()
+    }
+
+    /// Looks for repos under `root` again. Returns whether the list changed.
+    /// The folder is not watched: every git command would set it off.
+    @discardableResult
+    private func discover(in root: URL) async -> Bool {
+        let found = await Task.detached { Discovery.repos(under: root) }.value
+        // Settings may have changed while searching.
+        guard config.manifestURL == nil, config.rootURL == root, found != repos else { return false }
+        catalogGeneration += 1
+        repos = found
+        tree = CatalogTree.build(found)
+        dropMissingSelection()
+        return true
+    }
+
+    private func dropMissingSelection() {
         if case .repo(let path) = selection, repo(path) == nil {
             selection = .overview
         }
@@ -151,7 +176,12 @@ final class AppModel {
 
     private func activated() {
         if let repoModel { Task { await repoModel.refresh() } }
-        if Date().timeIntervalSince(lastScan) > 120 { Task { await scan() } }
+        let stale = Date().timeIntervalSince(lastScan) > 120
+        if config.manifestURL == nil, let root = config.rootURL {
+            Task { if await discover(in: root) || stale { await scan() } }
+        } else if stale {
+            Task { await scan() }
+        }
     }
 
     // MARK: Scanning

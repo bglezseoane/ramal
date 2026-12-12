@@ -93,6 +93,29 @@ import Testing
         ])
     }
 
+    @Test func quotedFieldsKeepDelimitersQuotesAndNewlines() throws {
+        let text = "path,url,note\n\"a/b\",\"git@x:me/b.git\",\"one, two\"\nc/d,,\"say \"\"hi\"\"\nthen leave\"\n"
+        let repos = try Manifest.parse(text, format: ManifestFormat(delimiter: ","))
+        #expect(repos == [
+            CatalogRepo(path: "a/b", url: "git@x:me/b.git", metadata: [MetadataField(key: "note", value: "one, two")]),
+            CatalogRepo(path: "c/d", url: nil, metadata: [MetadataField(key: "note", value: "say \"hi\"\nthen leave")]),
+        ])
+    }
+
+    @Test func quotedHeaderNames() {
+        #expect(Manifest.header("\"my path\",\"url\"\nx,y\n", delimiter: ",") == ["my path", "url"])
+    }
+
+    @Test func delimiterIsDetectedFromTheHeaderByDefault() throws {
+        #expect(try Manifest.parse("path,url\na/b,u\n").map(\.url) == ["u"])
+        #expect(try Manifest.parse("path;url\na/b;u\n").map(\.url) == ["u"])
+        #expect(try Manifest.parse("path\turl\na/b\tu\n").map(\.url) == ["u"])
+        #expect(try Manifest.parse("path|url\na/b|u\n").map(\.url) == ["u"])
+        // A comma inside a quoted header name does not count.
+        #expect(Manifest.header("\"a,b\";c\n", delimiter: nil) == ["a,b", "c"])
+        #expect(try Manifest.parse("path\nx/y\n").map(\.path) == ["x/y"])
+    }
+
     @Test func treeNestsGroupsAndSortsGroupsFirst() throws {
         let repos = try Manifest.parse("p\nb/r2\na/_x/r.git\na/zeta\na/Alpha\ntop\n")
         let tree = CatalogTree.build(repos)

@@ -1,13 +1,14 @@
 import Foundation
 
-/// How to read a delimited manifest. Empty column names mean "by position":
-/// the first column is the path and the second, if any, the URL.
+/// How to read a delimited manifest. A nil delimiter is detected from the
+/// header. Empty column names mean "by position": the first column is the
+/// path and the second, if any, the URL.
 public struct ManifestFormat: Equatable, Sendable {
-    public var delimiter: Character
+    public var delimiter: Character?
     public var pathColumn: String
     public var urlColumn: String
 
-    public init(delimiter: Character = ";", pathColumn: String = "", urlColumn: String = "") {
+    public init(delimiter: Character? = nil, pathColumn: String = "", urlColumn: String = "") {
         self.delimiter = delimiter
         self.pathColumn = pathColumn
         self.urlColumn = urlColumn
@@ -79,15 +80,15 @@ public enum ManifestError: Error, Equatable, LocalizedError {
 }
 
 public enum Manifest {
-    /// Parses a delimited text file whose first non-blank line is a header.
+    /// Delimiters tried when none is given, in order of preference on a tie.
+    public static let candidates: [Character] = [",", ";", "\t", "|"]
+
+    /// Parses a delimited text file whose first non-blank record is a header.
+    /// Fields may be quoted as in CSV: a quoted field can hold the delimiter,
+    /// line breaks, and `""` for a quote.
     public static func parse(_ text: String, format: ManifestFormat = ManifestFormat()) throws -> [CatalogRepo] {
-        // Lines are not trimmed as a whole: with a tab delimiter, a leading tab
-        // is an empty first field. Each field is trimmed instead.
-        let lines = text.split(whereSeparator: \.isNewline)
-            .map(String.init)
-            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        guard let headerLine = lines.first else { throw ManifestError.empty }
-        let header = fields(headerLine, format.delimiter)
+        let records = Self.records(text, format.delimiter ?? detectDelimiter(text))
+        guard let header = records.first else { throw ManifestError.empty }
 
         let pathIndex: Int
         if format.pathColumn.isEmpty {
@@ -109,8 +110,7 @@ public enum Manifest {
 
         var seen = Set<String>()
         var repos: [CatalogRepo] = []
-        for line in lines.dropFirst() {
-            var row = fields(line, format.delimiter)
+        for var row in records.dropFirst() {
             if row.count < header.count {
                 row += Array(repeating: "", count: header.count - row.count)
             }
@@ -126,11 +126,24 @@ public enum Manifest {
     }
 
     /// Header names of a manifest, for the settings UI.
-    public static func header(_ text: String, delimiter: Character) -> [String] {
-        let first = text.split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .first { !$0.isEmpty }
-        return first.map { fields($0, delimiter) } ?? []
+    public static func header(_ text: String, delimiter: Character?) -> [String] {
+        records(text, delimiter ?? detectDelimiter(text)).first ?? []
+    }
+
+    /// The candidate found most often, outside quotes, in the first non-blank
+    /// line; a comma when there is none (a single-column file).
+    public static func detectDelimiter(_ text: String) -> Character {
+        let line = text.split(whereSeparator: \.isNewline).first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
+        var counts: [Character: Int] = [:]
+        var quoted = false
+        for character in line {
+            if character == "\"" { quoted.toggle() } else if !quoted { counts[character, default: 0] += 1 }
+        }
+        var best = candidates[0]
+        for candidate in candidates where counts[candidate, default: 0] > counts[best, default: 0] {
+            best = candidate
+        }
+        return best
     }
 
     /// Whether a path stays below the root: no empty, `.` or `..` component.
@@ -140,8 +153,59 @@ public enum Manifest {
             .allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains("\0") }
     }
 
-    private static func fields(_ line: String, _ delimiter: Character) -> [String] {
-        line.split(separator: delimiter, omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
+    /// Splits text into records of fields, dropping blank records. Unquoted
+    /// fields are trimmed; quoted ones are kept as written. Lines are not
+    /// trimmed as a whole: with a tab delimiter, a leading tab is an empty
+    /// first field.
+    static func records(_ text: String, _ delimiter: Character) -> [[String]] {
+        var records: [[String]] = []
+        var row: [String] = []
+        var field = ""
+        var inQuotes = false
+        var wasQuoted = false
+        let characters = Array(text)
+
+        func endField() {
+            row.append(wasQuoted ? field : field.trimmingCharacters(in: .whitespaces))
+            field = ""
+            wasQuoted = false
+        }
+        func endRecord() {
+            endField()
+            if !row.allSatisfy(\.isEmpty) { records.append(row) }
+            row = []
+        }
+
+        var index = 0
+        while index < characters.count {
+            let character = characters[index]
+            if inQuotes {
+                if character == "\"" {
+                    if index + 1 < characters.count, characters[index + 1] == "\"" {
+                        field.append("\"")
+                        index += 1
+                    } else {
+                        inQuotes = false
+                    }
+                } else {
+                    field.append(character)
+                }
+            } else if character == delimiter {
+                endField()
+            } else if character.isNewline {
+                endRecord()
+            } else if character == "\"", !wasQuoted, field.trimmingCharacters(in: .whitespaces).isEmpty {
+                inQuotes = true
+                wasQuoted = true
+                field = ""
+            } else if wasQuoted, character.isWhitespace {
+                // Spaces between a closing quote and the delimiter.
+            } else {
+                field.append(character)
+            }
+            index += 1
+        }
+        endRecord()
+        return records
     }
 }

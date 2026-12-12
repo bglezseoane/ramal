@@ -160,11 +160,11 @@ struct OverviewView: View {
 
     @ViewBuilder private func empty(_ all: [AttentionItem]) -> some View {
         Group {
-            if model.config.manifestURL == nil {
+            if model.config.rootURL == nil {
                 ContentUnavailableView {
                     Label("Welcome to Ramal", systemImage: "arrow.triangle.branch")
                 } description: {
-                    Text("Ramal works from a manifest: a text file that lists your repositories. Choose yours to begin.")
+                    Text("Choose the folder that holds your repositories, or a manifest: a text file that lists them, cloned or not.")
                 } actions: {
                     SettingsLink { Text("Open Settings…") }
                         .buttonStyle(.borderedProminent)

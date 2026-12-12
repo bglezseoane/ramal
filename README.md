@@ -6,8 +6,9 @@ A native macOS Git client that starts from a catalog of repositories and is
 built around branches: see them, and operate on them, in one repository or
 across all of them at once.
 
-Ramal reads a *manifest* — a plain text file listing your repositories — and
-shows every one of them, cloned or not, grouped by folder. Its home screen is
+Point Ramal at the folder that holds your repositories, or give it a
+*manifest* — a plain text file listing them — and it shows every one, grouped
+by folder; with a manifest, also the ones not cloned yet. Its home screen is
 an overview of the branches that need attention anywhere in the catalog: work
 not pushed, branches behind their upstream, uncommitted changes, upstreams
 that are gone.
@@ -17,8 +18,8 @@ that are gone.
 
 ## What it does
 
-- **Catalog.** A sidebar tree built from the manifest paths. Repositories that
-  are not on disk are one click away from being cloned.
+- **Catalog.** A sidebar tree of your repositories, grouped by folder. With a
+  manifest, the ones not on disk are one click away from being cloned.
 - **Overview.** Every local branch that is ahead, behind, diverged, without an
   upstream, with a deleted upstream, or carrying uncommitted changes. Fetch,
   fast-forward and clean up in bulk; each bulk action lists what it will touch
@@ -43,15 +44,22 @@ are cut off when a transfer stalls. Unless you configured ssh for git
 yourself (`core.sshCommand` or `GIT_SSH_COMMAND`), ssh runs in batch mode, so
 it fails instead of waiting on a passphrase or an unknown host key.
 
-## The manifest
+## The catalog
 
-A delimited text file with a header row, one repository per line:
+In **Settings**, choose a root folder, a manifest, or both.
+
+**A folder only.** Ramal lists the Git repositories it finds in it, up to four
+folders down. It does not look inside a repository or into hidden folders, and
+it looks again whenever you come back to the app.
+
+**A manifest.** A CSV or other delimited text file with a header row, one
+repository per line:
 
 ```
-path;url;team
-tools/ramal;git@example.com:me/ramal.git;core
-tools/_archived/old-thing;git@example.com:me/old-thing.git;core
-notes;;
+path,url,team
+tools/ramal,git@example.com:me/ramal.git,core
+tools/_archived/old-thing,git@example.com:me/old-thing.git,core
+notes,,
 ```
 
 - One column holds the repository **path**, relative to a root folder.
@@ -59,10 +67,12 @@ notes;;
 - One column holds the **remote URL**, used for cloning. It may be empty.
 - Every other column is kept as metadata.
 
-In **Settings** you choose the file, the root folder (by default, the folder
-the manifest is in), the delimiter, and which columns hold the path and the
-URL (by default, the first and the second). Ramal only reads the manifest and
-reloads it when it changes.
+Fields may be quoted as in CSV (`"a, b"`, with `""` for a quote). The
+delimiter — comma, semicolon, tab or vertical bar — is detected from the
+header unless you pick one. You also choose the root folder (by default, the
+folder the manifest is in) and which columns hold the path and the URL (by
+default, the first and the second). Ramal only reads the manifest and reloads
+it when it changes.
 
 You can also set a command to run in each new clone. `{COLUMN}` inserts that
 column of the row — for example `git config user.email {email}`. The value

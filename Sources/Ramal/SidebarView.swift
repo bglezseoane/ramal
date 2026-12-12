@@ -51,7 +51,7 @@ struct SidebarView: View {
                 Text("\(model.repos.count)")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.tertiary)
-                    .help("Repositories in the manifest")
+                    .help("Repositories in the catalog")
             }
         }
         .padding(.horizontal, 12)
@@ -63,11 +63,11 @@ struct SidebarView: View {
     @ViewBuilder private var emptyState: some View {
         if let error = model.manifestError {
             ContentUnavailableView("Cannot read the manifest", systemImage: "exclamationmark.triangle", description: Text(error))
-        } else if model.config.manifestURL == nil {
+        } else if model.config.rootURL == nil {
             ContentUnavailableView {
                 Label("No catalog", systemImage: "tray")
             } description: {
-                Text("Choose the manifest that lists your repositories.")
+                Text("Choose a folder of repositories, or a manifest that lists them.")
             } actions: {
                 SettingsLink { Text("Open Settings…") }
             }
