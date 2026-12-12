@@ -7,8 +7,8 @@ struct RepoView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let progress = model.inProgress {
-                progressBanner(progress)
+            if model.inProgress != nil || !model.conflicts.isEmpty {
+                progressBanner
             }
             if let error = model.error {
                 errorBar(error)
@@ -17,12 +17,21 @@ struct RepoView: View {
                 BranchList(model: model)
                     .frame(minWidth: 190, idealWidth: 240, maxWidth: 320)
                 VSplitView {
-                    GraphList(model: model)
-                        .frame(minHeight: 160, idealHeight: 420)
-                    // The graph keeps the whole height until a commit is picked.
-                    if model.selectedCommit != nil {
-                        CommitDetailView(model: model)
-                            .frame(minHeight: 110, idealHeight: 280)
+                    if !model.conflicts.isEmpty || !model.resolvedPaths.isEmpty {
+                        ConflictList(model: model)
+                    }
+                    // A conflict being resolved takes the place of the history.
+                    if let file = model.selectedConflictFile {
+                        ConflictDetail(model: model, file: file)
+                            .frame(minHeight: 200, idealHeight: 520)
+                    } else {
+                        GraphList(model: model)
+                            .frame(minHeight: 160, idealHeight: 420)
+                        // The graph keeps the whole height until a commit is picked.
+                        if model.selectedCommit != nil {
+                            CommitDetailView(model: model)
+                                .frame(minHeight: 110, idealHeight: 280)
+                        }
                     }
                 }
                 .frame(minWidth: 420)
@@ -104,24 +113,34 @@ struct RepoView: View {
         }
     }
 
-    private func progressBanner(_ progress: InProgress) -> some View {
-        Bar(tint: .yellow) {
+    private var progressBanner: some View {
+        let count = model.conflicts.count
+        return Bar(tint: .yellow) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
             VStack(alignment: .leading, spacing: 1) {
-                Text("A \(progress.noun) is in progress").fontWeight(.medium)
-                Text(model.status.changes > 0
-                    ? "Resolve the conflicts in your editor and stage them, then continue."
-                    : "Nothing is left to resolve. Continue to finish it.")
+                Text(model.inProgress.map { "A \($0.noun) is in progress" } ?? "This repository has conflicts")
+                    .fontWeight(.medium)
+                Text(bannerDetail(conflicts: count))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
             Spacer()
             Button("Open in \(openIn)") { model.openElsewhere() }
-            Button("Abort") { model.abort() }
-            Button("Continue") { model.proceed() }
-                .buttonStyle(.borderedProminent)
+            if model.inProgress != nil {
+                Button("Abort") { model.abort() }
+                Button("Continue") { model.proceed() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(count > 0)
+                    .help(count > 0 ? "Resolve every file first" : "Finish it")
+            }
         }
         .disabled(model.busy != nil)
+    }
+
+    private func bannerDetail(conflicts count: Int) -> String {
+        guard count > 0 else { return "Nothing is left to resolve. Continue to finish it." }
+        let files = count == 1 ? "1 file has conflicts" : "\(count) files have conflicts"
+        return model.inProgress == nil ? files + ". Resolve them below." : files + ". Resolve them below, then continue."
     }
 
     private func errorBar(_ message: String) -> some View {

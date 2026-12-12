@@ -1,8 +1,10 @@
 #if DEBUG
 import AppKit
+import RamalCore
 
 /// Debug builds only: `Ramal -snapshot out.png [-select repo/path] [-commit YES]
-/// [-palette YES [-paletteQuery text]] [-snapshotDelay 6]` draws the window
+/// [-palette YES [-paletteQuery text]] [-resolve ours|theirs|both [-write YES]]
+/// [-snapshotDelay 6]` draws the window
 /// into a PNG and exits.
 /// It is how the interface gets looked at on machines where the screen
 /// cannot be captured.
@@ -21,6 +23,11 @@ enum DebugSnapshot {
                 repo.selectedCommit = repo.rows.first?.id
             }
             if defaults.bool(forKey: "palette") { model.paletteShown = true }
+            if let repo = model.repoModel, let pick = defaults.string(forKey: "resolve") {
+                let choice: ConflictDocument.Choice = pick == "ours" ? .ours : pick == "theirs" ? .theirs : .both
+                for block in repo.choices.indices { repo.choose(choice, block: block) }
+                if defaults.bool(forKey: "write") { repo.resolveSelected() }
+            }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
             guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }),

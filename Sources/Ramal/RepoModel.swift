@@ -58,6 +58,14 @@ final class RepoModel {
     private(set) var hasMore = false
     private(set) var historyLoaded = false
     private(set) var inProgress: InProgress?
+    /// Paths git could not merge, and those that were in that list earlier
+    /// in this stop and have been resolved since.
+    private(set) var conflicts: [ConflictFile] = []
+    private(set) var resolvedPaths: [String] = []
+    /// The blocks of the selected conflict, when its file has any, and the
+    /// side chosen for each.
+    private(set) var conflictDocument: ConflictDocument?
+    private(set) var choices: [ConflictDocument.Choice?] = []
     private(set) var detail: CommitDetail?
     /// Label of the operation running, if any.
     private(set) var busy: String?
@@ -72,6 +80,14 @@ final class RepoModel {
     }
     var selectedCommit: String? {
         didSet { if selectedCommit != oldValue { loadDetail() } }
+    }
+    /// Path of the conflict shown instead of the history.
+    var selectedConflict: String? {
+        didSet {
+            guard selectedConflict != oldValue else { return }
+            conflictSource = nil
+            loadConflictDocument()
+        }
     }
     var prompt: Prompt?
     var confirmation: Confirmation?
@@ -91,6 +107,8 @@ final class RepoModel {
     @ObservationIgnored private var refreshAgain = false
     @ObservationIgnored private var watcher: Watcher?
     @ObservationIgnored private var operationTask: Task<String?, Never>?
+    /// The text `conflictDocument` was read from.
+    @ObservationIgnored private var conflictSource: String?
 
     init(repo: CatalogRepo, url: URL, status: RepoStatus, branches: [Branch], app: AppModel) {
         self.repo = repo
@@ -155,12 +173,14 @@ final class RepoModel {
             async let freshBranches = repository.branches()
             let (status, branches) = try await (freshStatus, freshBranches)
             let progress = await repository.inProgress()
+            let conflicts = status.conflicts > 0 ? try await repository.conflicts() : []
             if status != self.status { self.status = status }
             if branches != self.branches {
                 self.branches = branches
                 refsByHash = Dictionary(grouping: branches, by: \.hash)
             }
             if progress != inProgress { inProgress = progress }
+            update(conflicts)
             app?.update(repo.path, .ready(status, branches), readAt: ticket)
 
             let key = branches.map { $0.ref + $0.hash }.joined(separator: " ") + (status.oid ?? "")
@@ -440,12 +460,100 @@ final class RepoModel {
 
     func abort() {
         guard let inProgress else { return }
+        resolvedPaths = []
         run([inProgress.abort], label: "Aborting")
     }
 
     func proceed() {
         guard let inProgress else { return }
+        resolvedPaths = []
         run([inProgress.proceed], label: "Continuing")
+    }
+
+    // MARK: Conflicts
+
+    var selectedConflictFile: ConflictFile? {
+        conflicts.first { $0.path == selectedConflict }
+    }
+
+    var canResolveSelected: Bool {
+        !choices.isEmpty && choices.allSatisfy { $0 != nil }
+    }
+
+    private func update(_ files: [ConflictFile]) {
+        let paths = Set(files.map(\.path))
+        let appeared = conflicts.isEmpty && !files.isEmpty
+        var resolved = resolvedPaths + conflicts.map(\.path).filter { !resolvedPaths.contains($0) }
+        resolved.removeAll { paths.contains($0) }
+        // Once nothing is stopped, there is no conflict to put a path back in.
+        if inProgress == nil, files.isEmpty { resolved = [] }
+        if resolved != resolvedPaths { resolvedPaths = resolved }
+        if files != conflicts { conflicts = files }
+
+        if let selectedConflict, !paths.contains(selectedConflict) {
+            self.selectedConflict = files.first?.path
+        } else if selectedConflict == nil, appeared {
+            selectedConflict = files.first?.path
+        } else {
+            loadConflictDocument()
+        }
+    }
+
+    /// Reads the selected file again. Choices made so far are kept as long
+    /// as the file has not changed.
+    private func loadConflictDocument() {
+        let text = selectedConflictFile.flatMap { repository.conflictText(of: $0) }
+        guard text != conflictSource || (text == nil && conflictDocument != nil) else { return }
+        conflictSource = text
+        let document = text.map(ConflictDocument.parse)
+        conflictDocument = document?.blocks.isEmpty == false ? document : nil
+        choices = Array(repeating: nil, count: conflictDocument?.blocks.count ?? 0)
+    }
+
+    func take(_ side: ConflictSide, for file: ConflictFile) {
+        run(file.resolution(taking: side), label: "Resolving \(file.path)")
+    }
+
+    /// Stages the file as it is. Asks first when it still has markers.
+    func markResolved(_ file: ConflictFile) {
+        let blocks = repository.conflictText(of: file).map { ConflictDocument.parse($0).blocks.count } ?? 0
+        guard blocks > 0 else {
+            run([.stage(path: file.path)], label: "Resolving \(file.path)")
+            return
+        }
+        confirmation = Confirmation(
+            title: "Mark “\(file.path)” as resolved?",
+            message: "It still has \(blocks == 1 ? "1 conflict block" : "\(blocks) conflict blocks") with the markers git wrote. They would stay in the file as they are.",
+            action: "Mark Resolved", label: "Resolving \(file.path)", operations: [.stage(path: file.path)])
+    }
+
+    /// Picks a side for a block; picking it again takes the choice back.
+    func choose(_ choice: ConflictDocument.Choice, block: Int) {
+        guard choices.indices.contains(block) else { return }
+        choices[block] = choices[block] == choice ? nil : choice
+    }
+
+    /// Writes the selected file with the chosen sides and stages it.
+    func resolveSelected() {
+        guard busy == nil, let file = selectedConflictFile, let document = conflictDocument, let source = conflictSource,
+              let text = document.resolved(choices.compactMap { $0 })
+        else { return }
+        do {
+            try repository.writeResolved(text, to: file.path, replacing: source)
+        } catch {
+            self.error = error.localizedDescription
+            loadConflictDocument()
+            return
+        }
+        run([.stage(path: file.path)], label: "Resolving \(file.path)")
+    }
+
+    func restoreConflict(_ path: String) {
+        run([.restoreConflict(path: path)], label: "Restoring the conflict in \(path)")
+    }
+
+    func openFile(_ path: String) {
+        NSWorkspace.shared.open(repository.url.appendingPathComponent(path))
     }
 
     func openElsewhere() {
