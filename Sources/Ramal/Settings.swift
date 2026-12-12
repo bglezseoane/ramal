@@ -12,6 +12,7 @@ enum Pref {
     static let openIn = "openInApp"
     static let dimUnderscore = "dimUnderscoreGroups"
     static let clonedOnly = "clonedOnly"
+    static let openedRepos = "openedRepos"
 }
 
 /// The settings the model depends on, read from user defaults.

@@ -2,13 +2,27 @@ import AppKit
 import RamalCore
 import SwiftUI
 
+/// Receives the folders handed to the app: by the `ramal` command, or
+/// dropped on its icon.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    @MainActor static var open: ([URL]) -> Void = { _ in }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        Self.open(urls.filter(\.isFileURL))
+    }
+}
+
 @main
 struct RamalApp: App {
-    @State private var model = AppModel()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @State private var model: AppModel
 
     init() {
         // Lets the plain executable (`swift run`) behave like a bundled app.
         NSApplication.shared.setActivationPolicy(.regular)
+        let model = AppModel()
+        _model = State(initialValue: model)
+        AppDelegate.open = { urls in Task { await model.open(external: urls) } }
     }
 
     var body: some Scene {
@@ -81,6 +95,14 @@ struct ContentView: View {
         }
         .sheet(item: $model.bulk) { run in
             BulkSheet(run: run) { model.bulk = nil }
+        }
+        .alert(
+            "Cannot open it",
+            isPresented: Binding(get: { model.openError != nil }, set: { if !$0 { model.openError = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.openError ?? "")
         }
     }
 

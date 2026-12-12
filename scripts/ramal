@@ -1,0 +1,31 @@
+#!/bin/sh
+# Opens Ramal at the repository that holds a folder or a file.
+#
+#   ramal            the current folder
+#   ramal path ...   each path
+#
+# It ships inside the app, as Ramal.app/Contents/Resources/ramal, and opens
+# the app it is in. Link it from a folder of your PATH to use it.
+set -eu
+
+case "${1:-}" in
+-h | --help)
+    echo "usage: ramal [path ...]"
+    exit 0
+    ;;
+esac
+
+[ $# -gt 0 ] || set -- .
+for target in "$@"; do
+    if [ ! -e "$target" ]; then
+        echo "ramal: $target: no such file or folder" >&2
+        exit 1
+    fi
+done
+
+self=$(realpath "$0")
+app=${self%/Contents/Resources/*}
+case "$app" in
+*.app) exec open -a "$app" -- "$@" ;;
+*) exec open -b es.glezseoane.ramal -- "$@" ;;
+esac

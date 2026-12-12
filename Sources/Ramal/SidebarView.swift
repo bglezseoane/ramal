@@ -22,6 +22,14 @@ struct SidebarView: View {
                         NodeRow(node: node, model: model, dim: false, dimUnderscore: dimUnderscore, toggled: $toggled)
                     }
                 }
+                if !model.opened.isEmpty {
+                    Section("Opened") {
+                        ForEach(model.opened) { repo in
+                            RepoRow(repo: repo, model: model, showGroup: true, dim: false)
+                                .tag(SidebarItem.repo(repo.path))
+                        }
+                    }
+                }
             } else {
                 Section("Results") {
                     ForEach(matches) { repo in
@@ -35,7 +43,7 @@ struct SidebarView: View {
         .searchable(text: $filter, placement: .sidebar, prompt: "Filter")
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
         .overlay {
-            if model.repos.isEmpty { emptyState }
+            if model.repos.isEmpty, filter.isEmpty { emptyState }
         }
     }
 
@@ -156,13 +164,16 @@ private struct RepoRow: View {
                 Text(repo.name)
                     .lineLimit(1)
                     .foregroundStyle(snapshot == .missing ? .secondary : .primary)
-                if showGroup, !repo.group.isEmpty {
-                    Text(repo.group)
+                if showGroup, !folder.isEmpty {
+                    Text(folder)
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
+                        .truncationMode(.head)
                 }
             }
+            // Two lines need the room a one-line row does not give them.
+            .padding(.vertical, showGroup && !folder.isEmpty ? 3 : 0)
             Spacer(minLength: 4)
             if model.cloning.contains(repo.path) {
                 ProgressView().controlSize(.mini)
@@ -190,7 +201,18 @@ private struct RepoRow: View {
                     NSPasteboard.general.setString(url, forType: .string)
                 }
             }
+            if repo.isOpened {
+                Divider()
+                Button("Remove from Sidebar") { model.forget(repo) }
+            }
         }
+    }
+
+    /// Where the repo is: its group, or for an opened one the folder it is in.
+    private var folder: String {
+        repo.isOpened
+            ? ((repo.path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath
+            : repo.group
     }
 
     @ViewBuilder private func icon(_ snapshot: RepoSnapshot?) -> some View {

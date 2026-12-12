@@ -33,6 +33,9 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 lipo -create "$SLICES/Ramal-arm64" "$SLICES/Ramal-x86_64" -output "$APP/Contents/MacOS/Ramal"
 cp Resources/Ramal.icns "$APP/Contents/Resources/Ramal.icns"
+# The command that opens this very bundle from a shell.
+cp scripts/ramal "$APP/Contents/Resources/ramal"
+chmod 755 "$APP/Contents/Resources/ramal"
 
 cat >"$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -52,6 +55,15 @@ cat >"$APP/Contents/Info.plist" <<EOF
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key><string>Folder</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key><array><string>public.folder</string></array>
+        </dict>
+    </array>
 </dict>
 </plist>
 EOF

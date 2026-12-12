@@ -34,7 +34,13 @@ struct AttentionItem: Identifiable {
 @Observable
 final class AppModel {
     private(set) var config = Config.load()
+    /// Every repository shown: the catalog's, then the ones opened by folder.
     private(set) var repos: [CatalogRepo] = []
+    /// Repositories outside the catalog, opened from a shell or by dropping
+    /// their folder on the app. Their path is absolute.
+    private(set) var opened: [CatalogRepo] = []
+    /// Why the last folder handed to the app could not be opened.
+    var openError: String?
     private(set) var tree: [CatalogNode] = []
     private(set) var header: [String] = []
     private(set) var manifestError: String?
@@ -50,6 +56,8 @@ final class AppModel {
     var paletteShown = false
     var bulk: BulkRun?
 
+    /// The rows of the manifest, or the repos found in the root folder.
+    @ObservationIgnored private var catalog: [CatalogRepo] = []
     @ObservationIgnored private var manifestText = ""
     @ObservationIgnored private var manifestWatcher: Watcher?
     @ObservationIgnored private var lastScan = Date.distantPast
@@ -73,6 +81,9 @@ final class AppModel {
         observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.activated() }
         })
+        opened = (UserDefaults.standard.stringArray(forKey: Pref.openedRepos) ?? [])
+            .filter { $0.hasPrefix("/") }
+            .map { CatalogRepo(path: $0, url: nil) }
         reload()
     }
 
@@ -83,7 +94,7 @@ final class AppModel {
     }
 
     func url(for repo: CatalogRepo) -> URL? {
-        config.rootURL?.appendingPathComponent(repo.path)
+        repo.location(root: config.rootURL)
     }
 
     func isCloned(_ path: String) -> Bool {
@@ -98,12 +109,12 @@ final class AppModel {
     func reload() {
         manifestWatcher = nil
         guard let url = config.manifestURL else {
-            (repos, tree, header, snapshots, manifestError, manifestText) = ([], [], [], [:], nil, "")
-            if let root = config.rootURL {
-                Task {
-                    await discover(in: root)
-                    await scan()
-                }
+            (header, snapshots, manifestError, manifestText) = ([], [:], nil, "")
+            setCatalog([])
+            let root = config.rootURL
+            Task {
+                if let root { await discover(in: root) }
+                await scan()
             }
             return
         }
@@ -122,11 +133,11 @@ final class AppModel {
             manifestText = text
             catalogGeneration += 1
             header = Manifest.header(text, delimiter: config.format.delimiter)
-            repos = try Manifest.parse(text, format: config.format)
-            tree = CatalogTree.build(repos)
+            setCatalog(try Manifest.parse(text, format: config.format))
             manifestError = nil
         } catch {
-            (repos, tree, manifestError) = ([], [], error.localizedDescription)
+            setCatalog([])
+            manifestError = error.localizedDescription
         }
         dropMissingSelection()
     }
@@ -137,12 +148,37 @@ final class AppModel {
     private func discover(in root: URL) async -> Bool {
         let found = await Task.detached { Discovery.repos(under: root) }.value
         // Settings may have changed while searching.
-        guard config.manifestURL == nil, config.rootURL == root, found != repos else { return false }
+        guard config.manifestURL == nil, config.rootURL == root, found != catalog else { return false }
         catalogGeneration += 1
-        repos = found
-        tree = CatalogTree.build(found)
+        setCatalog(found)
         dropMissingSelection()
         return true
+    }
+
+    /// Replaces the catalog's repos. An opened repo the catalog now lists
+    /// is dropped, and the selection follows it to its catalog entry.
+    private func setCatalog(_ rows: [CatalogRepo]) {
+        catalog = rows
+        tree = CatalogTree.build(rows)
+        var moved: [String: String] = [:]
+        if !opened.isEmpty {
+            let listed = Dictionary(
+                rows.compactMap { row in url(for: row).map { ($0.resolvingSymlinksInPath().path, row.path) } },
+                uniquingKeysWith: { first, _ in first })
+            for repo in opened {
+                moved[repo.path] = listed[URL(fileURLWithPath: repo.path).resolvingSymlinksInPath().path]
+            }
+        }
+        if !moved.isEmpty {
+            opened.removeAll { moved[$0.path] != nil }
+            saveOpened()
+        }
+        repos = rows + opened
+        if case .repo(let path) = selection, let twin = moved[path] { selection = .repo(twin) }
+    }
+
+    private func saveOpened() {
+        UserDefaults.standard.set(opened.map(\.path), forKey: Pref.openedRepos)
     }
 
     private func dropMissingSelection() {
@@ -201,17 +237,16 @@ final class AppModel {
         }
         repeat {
             rescanRequested = false
-            guard let root = config.rootURL else { return }
-            await scanOnce(root: root, generation: catalogGeneration)
+            await scanOnce(generation: catalogGeneration)
         } while rescanRequested
     }
 
-    private func scanOnce(root: URL, generation: Int) async {
+    private func scanOnce(generation: Int) async {
         let known = Set(repos.map(\.path))
         snapshots = snapshots.filter { known.contains($0.key) }
 
         // Tickets taken up front, before any read starts: never later than the read.
-        var pending = repos.map { ($0.path, root.appendingPathComponent($0.path), beginRead()) }[...]
+        var pending = repos.compactMap { repo in url(for: repo).map { (repo.path, $0, beginRead()) } }[...]
         var batch: [String: (ticket: Int, snapshot: RepoSnapshot)] = [:]
         await withTaskGroup(of: (String, Int, RepoSnapshot).self) { group in
             func addNext() {
@@ -427,6 +462,48 @@ final class AppModel {
             if let repoModel = self.repoModel, paths.contains(repoModel.repo.path) { await repoModel.refresh() }
         }
         bulk = run
+    }
+
+    // MARK: Opening a folder
+
+    /// Shows the repository each folder (or file) belongs to: the catalog's
+    /// entry when it has one, otherwise as an opened repository.
+    func open(external urls: [URL]) async {
+        for item in urls {
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: item.path, isDirectory: &isDirectory) else {
+                openError = "“\(item.path)” does not exist."
+                continue
+            }
+            let folder = isDirectory.boolValue ? item : item.deletingLastPathComponent()
+            guard let top = await Repository.topLevel(of: folder) else {
+                openError = "“\(folder.path)” is not inside a Git repository."
+                continue
+            }
+            // A match above `top` is another repository that merely holds this one.
+            let real = top.resolvingSymlinksInPath().path
+            if let path = Opening.match(top, root: config.rootURL, in: repos),
+               let repo = repo(path), url(for: repo)?.resolvingSymlinksInPath().path == real {
+                selection = .repo(path)
+                continue
+            }
+            opened.append(CatalogRepo(path: top.path, url: nil))
+            saveOpened()
+            repos = catalog + opened
+            selection = .repo(top.path)
+            await refresh(top.path)
+        }
+    }
+
+    /// Takes an opened repository off the sidebar. Nothing on disk changes.
+    func forget(_ repo: CatalogRepo) {
+        guard repo.isOpened else { return }
+        opened.removeAll { $0.path == repo.path }
+        saveOpened()
+        repos = catalog + opened
+        snapshots[repo.path] = nil
+        parked[repo.path] = nil
+        dropMissingSelection()
     }
 
     // MARK: Opening elsewhere

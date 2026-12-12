@@ -4,7 +4,7 @@ import RamalCore
 
 /// Debug builds only: `Ramal -snapshot out.png [-select repo/path] [-commit YES]
 /// [-palette YES [-paletteQuery text]] [-resolve ours|theirs|both [-write YES]]
-/// [-snapshotDelay 6]` draws the window
+/// [-open folder] [-snapshotDelay 6]` draws the window
 /// into a PNG and exits.
 /// It is how the interface gets looked at on machines where the screen
 /// cannot be captured.
@@ -17,6 +17,9 @@ enum DebugSnapshot {
 
         DispatchQueue.main.asyncAfter(deadline: .now() + delay * 0.5) {
             if let select = defaults.string(forKey: "select") { model.selection = .repo(select) }
+            if let open = defaults.string(forKey: "open") {
+                Task { await model.open(external: [URL(fileURLWithPath: open)]) }
+            }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + delay * 0.8) {
             if defaults.bool(forKey: "commit"), let repo = model.repoModel {

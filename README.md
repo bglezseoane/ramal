@@ -15,8 +15,8 @@ an overview of the branches that need attention anywhere in the catalog: work
 not pushed, branches behind their upstream, uncommitted changes, upstreams
 that are gone.
 
-> **Status:** early. Ramal does not stage or commit yet, and it does not
-> resolve conflicts; it sits beside your editor and terminal.
+> **Status:** early. Ramal does not stage or commit yet; it sits beside your
+> editor and terminal.
 
 ## What it does
 
@@ -30,6 +30,11 @@ that are gone.
   commit. Check out, create, rename, delete (local and remote), set upstream,
   fetch, pull, push, merge and rebase. Drag one branch onto another to merge
   or rebase.
+- **Conflicts.** When a merge, rebase, cherry-pick or revert stops, the files
+  in conflict are listed. Resolve each one whole, with one side or the other,
+  or block by block: both sides are shown next to each other, to keep one, the
+  other or both. A file resolved by mistake can be put back in conflict.
+  Editing the merged text by hand is left to your editor.
 - **Palette.** `⌘K` jumps to any repository or branch, or runs an action:
   type a branch name to merge, rebase, rename, force push or delete it.
 
@@ -63,6 +68,23 @@ xattr -dr com.apple.quarantine /Applications/Ramal.app
 ```
 
 Or build it from source (see below) with `./scripts/bundle.sh --install`.
+
+## From the terminal
+
+The app carries a `ramal` command. Link it from a folder in your `PATH`:
+
+```sh
+ln -s /Applications/Ramal.app/Contents/Resources/ramal /usr/local/bin/ramal
+```
+
+```sh
+ramal            # the repository of the current folder
+ramal ~/code/x   # the repository that holds that folder or file
+```
+
+A repository of the catalog is selected there. Any other one is added to an
+**Opened** section of the sidebar, where it stays until you remove it.
+Dropping a folder on the app's icon does the same.
 
 ## The catalog
 
@@ -131,10 +153,13 @@ into a PNG and quit:
 
 ```sh
 swift run Ramal -manifestPath path/to/repos.csv -snapshot out.png \
-    [-select group/repo] [-commit YES] [-palette YES [-paletteQuery text]] [-snapshotDelay 6]
+    [-select group/repo] [-open folder] [-commit YES] [-palette YES [-paletteQuery text]] \
+    [-resolve ours|theirs|both [-write YES]] [-snapshotDelay 6]
 ```
 
 `-manifestPath` and the other settings given this way apply to that run only.
+`-resolve` picks that side in every block of the conflict shown, and `-write`
+then writes and stages the file, so use them on a throwaway repository.
 
 ## Layout
 
