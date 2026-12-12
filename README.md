@@ -1,6 +1,8 @@
 # Ramal
 
-<img src="Resources/Ramal.png" alt="Ramal icon: a branch line leaving the main line" width="128">
+<p align="center">
+  <img src="Resources/Ramal.png" alt="Ramal icon: a branch line leaving the main line" width="128">
+</p>
 
 A native macOS Git client that starts from a catalog of repositories and is
 built around branches: see them, and operate on them, in one repository or
