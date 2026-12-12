@@ -44,6 +44,24 @@ are cut off when a transfer stalls. Unless you configured ssh for git
 yourself (`core.sshCommand` or `GIT_SSH_COMMAND`), ssh runs in batch mode, so
 it fails instead of waiting on a passphrase or an unknown host key.
 
+## Install
+
+With Homebrew:
+
+```sh
+brew install --cask bglezseoane/tap/ramal
+```
+
+Ramal is not notarized by Apple, so macOS blocks its first launch. To allow
+it, either open System Settings > Privacy & Security and click "Open Anyway"
+after trying to launch it, or run:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Ramal.app
+```
+
+Or build it from source (see below) with `./scripts/bundle.sh --install`.
+
 ## The catalog
 
 In **Settings**, choose a root folder, a manifest, or both.
@@ -89,7 +107,9 @@ Requires macOS 14 or later and a Swift 6 toolchain. No other dependencies.
 ```sh
 swift build                 # debug build
 swift run Ramal             # run without bundling
-./scripts/bundle.sh         # release build → build/Ramal.app
+./scripts/bundle.sh         # universal release build → build/Ramal.app
+./scripts/bundle.sh --install   # … and copy it to /Applications
+VERSION=1.2.3 ./scripts/bundle.sh --zip   # … and zip it for a release
 swift scripts/make-icon.swift   # regenerate Resources/Ramal.icns and Ramal.png
 ```
 
