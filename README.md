@@ -25,11 +25,14 @@ that are gone.
 - **Overview.** Every local branch that is ahead, behind, diverged, without an
   upstream, with a deleted upstream, or carrying uncommitted changes. Fetch,
   fast-forward and clean up in bulk; each bulk action lists what it will touch
-  before it runs.
+  before it runs. Repositories in groups whose name starts with `_` can be
+  left out.
 - **Repository.** Branch list, commit graph and a read-only view of each
   commit. Check out, create, rename, delete (local and remote), set upstream,
   fetch, pull, push, merge and rebase. Drag one branch onto another to merge
   or rebase.
+- **Uncommitted changes.** The files changed, staged or not, and the untracked
+  ones are listed above the history; pick one to read its patch.
 - **Conflicts.** When a merge, rebase, cherry-pick or revert stops, the files
   in conflict are listed. Resolve each one whole, with one side or the other,
   or block by block: both sides are shown next to each other, to keep one, the
@@ -153,7 +156,7 @@ into a PNG and quit:
 
 ```sh
 swift run Ramal -manifestPath path/to/repos.csv -snapshot out.png \
-    [-select group/repo] [-open folder] [-commit YES] [-palette YES [-paletteQuery text]] \
+    [-select group/repo] [-open folder] [-commit YES] [-change YES] [-palette YES [-paletteQuery text]] \
     [-resolve ours|theirs|both [-write YES]] [-snapshotDelay 6]
 ```
 

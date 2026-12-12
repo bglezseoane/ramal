@@ -58,6 +58,12 @@ public struct CatalogRepo: Identifiable, Hashable, Sendable {
         return parts.count > 1 && !isOpened ? String(parts[0]) : ""
     }
 
+    /// In a group whose name starts with `_`, at any depth: the mark for
+    /// repositories kept but set aside.
+    public var isSetAside: Bool {
+        group.split(separator: "/").contains { $0.hasPrefix("_") }
+    }
+
     /// A repository outside the catalog, opened by its folder: its path is
     /// absolute, which a manifest or discovered path never is.
     public var isOpened: Bool { path.hasPrefix("/") }

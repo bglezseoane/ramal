@@ -9,11 +9,14 @@ struct OverviewView: View {
     @State private var kinds: Set<AttentionState.Kind> = []
     /// Top-level group shown; nil means all of them.
     @State private var group: String?
+    /// Leaves out the repositories in groups whose name starts with `_`.
+    @AppStorage(Pref.hideSetAside) private var hideSetAside = false
     @State private var selection = Set<AttentionItem.ID>()
     @State private var sortOrder = [KeyPathComparator(\AttentionItem.rank), KeyPathComparator(\AttentionItem.repoPath)]
 
     var body: some View {
-        let everywhere = model.attentionItems
+        let known = model.attentionItems
+        let everywhere = hideSetAside ? known.filter { !$0.repo.isSetAside } : known
         let all = everywhere.filter { group == nil || $0.repo.topGroup == group }
         let items = all
             .filter { kinds.isEmpty || !$0.kinds.isDisjoint(with: kinds) }
@@ -23,6 +26,13 @@ struct OverviewView: View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 filters(all)
+                if known.contains(where: \.repo.isSetAside) {
+                    Toggle("Hide “_” groups", isOn: $hideSetAside)
+                        .toggleStyle(.checkbox)
+                        .fixedSize()
+                        .help("Leave out the repositories in groups whose name starts with “_”")
+                        .onChange(of: hideSetAside) { selection = [] }
+                }
                 groupPicker(everywhere)
             }
             Divider()

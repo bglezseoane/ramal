@@ -75,6 +75,15 @@ import Testing
         #expect(CatalogRepo(path: "top", url: nil).topGroup == "")
     }
 
+    @Test func reposUnderAnUnderscoreGroupAreSetAside() {
+        #expect(CatalogRepo(path: "work/_archived/old", url: nil).isSetAside)
+        #expect(CatalogRepo(path: "_old/deep/repo", url: nil).isSetAside)
+        #expect(!CatalogRepo(path: "home/app", url: nil).isSetAside)
+        // The mark is on groups, not on the repository's own name.
+        #expect(!CatalogRepo(path: "home/_app", url: nil).isSetAside)
+        #expect(!CatalogRepo(path: "/Users/me/_x/repo", url: nil).isSetAside)
+    }
+
     @Test func singleColumnManifestHasNoURL() throws {
         let repos = try Manifest.parse("path\nx/y\n")
         #expect(repos == [CatalogRepo(path: "x/y", url: nil)])
