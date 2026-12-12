@@ -26,7 +26,7 @@ that are gone.
   upstream, with a deleted upstream, or carrying uncommitted changes. Fetch,
   fast-forward and clean up in bulk; each bulk action lists what it will touch
   before it runs. Repositories in groups whose name starts with `_` can be
-  left out.
+  left out: see [Groups set aside](#groups-set-aside).
 - **Repository.** Branch list, commit graph and a read-only view of each
   commit. Check out, create, rename, delete (local and remote), set upstream,
   fetch, pull, push, merge and rebase. Drag one branch onto another to merge
@@ -126,6 +126,22 @@ code, even inside quotes. If the command fails, the repository view says so.
 
 Rows whose path has an empty, `.` or `..` component are ignored, so nothing
 is cloned or run outside the root folder.
+
+### Groups set aside
+
+A group whose name starts with `_`, such as `tools/_archived` above, is for
+repositories you keep but no longer work on. It needs no setting: the name is
+the mark, in a folder as in a manifest path, at any depth.
+
+- In the sidebar, these groups start collapsed and dimmed. **Settings →
+  Interface** turns that off.
+- In the overview, **Hide “_” groups** leaves their branches out of the table
+  and of the counts above it. The choice is remembered, and the checkbox only
+  shows when there is something to hide. The number next to "Overview" in the
+  sidebar and **Fetch All** still cover every repository.
+
+Only groups count: a repository whose own name starts with `_` is not set
+aside.
 
 ## Build
 
