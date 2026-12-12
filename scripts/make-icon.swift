@@ -1,6 +1,56 @@
 // Draws the app icon and writes Resources/Ramal.icns.
 // Usage: swift scripts/make-icon.swift   (from the repository root)
+//
+// A railway turnout: the branch line (orange) leaves the main line (blue).
 import AppKit
+
+let main = NSColor(red: 0.45, green: 0.66, blue: 1.0, alpha: 1).cgColor
+let branch = NSColor(red: 1.0, green: 0.66, blue: 0.26, alpha: 1).cgColor
+let sleeper = NSColor(red: 0.36, green: 0.40, blue: 0.56, alpha: 1).cgColor
+let (left, right): (CGFloat, CGFloat) = (392, 672)
+let gauge: CGFloat = 96
+
+let mainLine: CGPath = {
+    let p = CGMutablePath()
+    p.move(to: CGPoint(x: left, y: 80))
+    p.addLine(to: CGPoint(x: left, y: 944))
+    return p
+}()
+
+// Shares the main line at the bottom, then curves onto its own track.
+let branchLine: CGPath = {
+    let p = CGMutablePath()
+    p.move(to: CGPoint(x: left, y: 80))
+    p.addLine(to: CGPoint(x: left, y: 300))
+    p.addCurve(to: CGPoint(x: right, y: 640), control1: CGPoint(x: left, y: 480), control2: CGPoint(x: right, y: 470))
+    p.addLine(to: CGPoint(x: right, y: 944))
+    return p
+}()
+
+func sleepers(_ context: CGContext, _ path: CGPath) {
+    context.saveGState()
+    context.addPath(path)
+    context.setLineWidth(gauge * 1.75)
+    context.setLineDash(phase: 0, lengths: [16, 30])
+    context.setStrokeColor(sleeper)
+    context.strokePath()
+    context.restoreGState()
+}
+
+// Two rails: a wide stroke with its middle cleared, in a layer of its own so
+// clearing does not erase what is underneath.
+func rails(_ context: CGContext, _ path: CGPath, _ color: CGColor, width: CGFloat) {
+    context.beginTransparencyLayer(auxiliaryInfo: nil)
+    context.addPath(path)
+    context.setLineWidth(gauge + width)
+    context.setStrokeColor(color)
+    context.strokePath()
+    context.setBlendMode(.clear)
+    context.addPath(path)
+    context.setLineWidth(gauge - width)
+    context.strokePath()
+    context.endTransparencyLayer()
+}
 
 func draw(_ size: CGFloat) -> NSBitmapImageRep {
     let rep = NSBitmapImageRep(
@@ -28,32 +78,20 @@ func draw(_ size: CGFloat) -> NSBitmapImageRep {
     let colors = [NSColor(red: 0.16, green: 0.20, blue: 0.36, alpha: 1).cgColor, NSColor(red: 0.07, green: 0.08, blue: 0.16, alpha: 1).cgColor]
     let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: [0, 1])!
     context.drawLinearGradient(gradient, start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 100), options: [])
+
+    // Below 64 px sleepers turn to noise and thin rails vanish: drop the
+    // sleepers and thicken the rails so each stays at least ~1.5 px wide.
+    let small = size < 64
+    let width = max(26, 1.5 / unit)
+    if !small {
+        sleepers(context, branchLine)
+        sleepers(context, mainLine)
+    }
+    // The main line goes on top, so the shared stretch reads as the main line.
+    rails(context, branchLine, branch, width: min(width, gauge - 20))
+    rails(context, mainLine, main, width: min(width, gauge - 20))
     context.restoreGState()
 
-    let trunk = NSColor(red: 0.45, green: 0.66, blue: 1.0, alpha: 1).cgColor
-    let branch = NSColor(red: 1.0, green: 0.66, blue: 0.26, alpha: 1).cgColor
-    let (left, right): (CGFloat, CGFloat) = (392, 632)
-    context.setLineWidth(46)
-    context.setLineCap(.round)
-
-    // The branch leaves the trunk low and rises on its own lane.
-    context.setStrokeColor(branch)
-    context.move(to: CGPoint(x: left, y: 372))
-    context.addCurve(to: CGPoint(x: right, y: 560), control1: CGPoint(x: left, y: 470), control2: CGPoint(x: right, y: 450))
-    context.addLine(to: CGPoint(x: right, y: 672))
-    context.strokePath()
-
-    context.setStrokeColor(trunk)
-    context.move(to: CGPoint(x: left, y: 286))
-    context.addLine(to: CGPoint(x: left, y: 738))
-    context.strokePath()
-
-    for (point, color) in [(CGPoint(x: left, y: 286), trunk), (CGPoint(x: left, y: 738), trunk), (CGPoint(x: right, y: 672), branch)] {
-        context.setFillColor(color)
-        context.fillEllipse(in: CGRect(x: point.x - 58, y: point.y - 58, width: 116, height: 116))
-        context.setFillColor(colors[1])
-        context.fillEllipse(in: CGRect(x: point.x - 26, y: point.y - 26, width: 52, height: 52))
-    }
     NSGraphicsContext.restoreGraphicsState()
     return rep
 }
