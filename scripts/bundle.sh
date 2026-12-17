@@ -8,7 +8,7 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
-VERSION="${VERSION:-0.3.0}"
+VERSION="${VERSION:-0.4.0}"
 APP="build/Ramal.app"
 
 # CFBundleVersion takes up to three dot-separated integers.
