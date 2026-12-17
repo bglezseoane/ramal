@@ -191,17 +191,27 @@ private struct BranchList: View {
                     }
                 }
             }
+            if !model.tags.isEmpty {
+                Section("Tags") {
+                    ForEach(model.tags) { tag in
+                        TagRow(tag: tag).tag(tag.ref)
+                    }
+                }
+            }
         }
         .listStyle(.inset)
         .contextMenu(forSelectionType: String.self) { refs in
             if let branch = model.branch(refs.first) {
                 BranchMenu(branch: branch, model: model)
+            } else if let tag = model.tag(refs.first) {
+                Button("New Branch from \(tag.name)…") { model.prompt = .newBranch(from: tag.ref) }
+                Button("Copy Name") { model.copy(tag.name) }
             }
         } primaryAction: { refs in
             if let branch = model.branch(refs.first) { model.checkout(branch) }
         }
         .onChange(of: model.selectedBranch) { _, ref in
-            if let branch = model.branch(ref) { model.reveal(branch) }
+            if let hash = model.branch(ref)?.hash ?? model.tag(ref)?.hash { model.reveal(hash) }
         }
         .disabled(model.busy != nil)
     }
@@ -245,6 +255,25 @@ private struct BranchRow: View {
         if let upstream = branch.upstream { lines.append("Tracks " + upstream + (branch.upstreamGone ? " (gone)" : "")) }
         if !branch.subject.isEmpty { lines.append(branch.subject) }
         return lines.joined(separator: "\n")
+    }
+}
+
+private struct TagRow: View {
+    let tag: Tag
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "tag")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 12)
+            Text(tag.name)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .padding(.vertical, 1)
+        .listRowSeparator(.hidden)
+        .help(tag.name)
     }
 }
 
@@ -310,6 +339,7 @@ private struct GraphList: View {
                         CommitRow(
                             row: row, lanes: model.graphLanes,
                             refs: model.refsByHash[row.id] ?? [],
+                            tags: model.tagsByHash[row.id] ?? [],
                             selected: model.selectedCommit == row.id
                         )
                         .id(row.id)

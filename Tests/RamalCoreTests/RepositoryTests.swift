@@ -230,6 +230,18 @@ final class Sandbox {
         #expect(try await box.repo.commits(of: "main", limit: 1).first?.subject == "theirs")
     }
 
+    @Test func readsLightweightAndAnnotatedTagsAtTheirCommit() async throws {
+        let box = try await Sandbox()
+        try await box.seed()
+        let first = try #require(try await box.repo.commits(limit: 1).first).hash
+        try await Git.run(["tag", "light"], in: box.work)
+        try await box.commit("second")
+        let second = try #require(try await box.repo.commits(limit: 1).first).hash
+        try await Git.run(["tag", "-a", "annotated", "-m", "note"], in: box.work)
+        let tags = Dictionary(uniqueKeysWithValues: try await box.repo.tags().map { ($0.name, $0.hash) })
+        #expect(tags == ["light": first, "annotated": second])
+    }
+
     @Test func mergeOfAFullRefWritesTheUsualMessage() {
         #expect(GitOperation.merge("refs/heads/feature").arguments
             == ["merge", "--no-edit", "-m", "Merge branch 'feature'", "refs/heads/feature"])

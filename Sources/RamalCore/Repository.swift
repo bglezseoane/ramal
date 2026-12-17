@@ -24,6 +24,10 @@ public struct Repository: Hashable, Sendable {
         return Branches.parse(try await output, remotes: try await remotes)
     }
 
+    public func tags() async throws -> [Tag] {
+        Tags.parse(try await Git.run(Tags.arguments, in: url))
+    }
+
     public func remotes() async throws -> [String] {
         try await Git.run(["remote"], in: url).split(whereSeparator: \.isNewline).map(String.init)
     }

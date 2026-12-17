@@ -27,8 +27,8 @@ that are gone.
   fast-forward and clean up in bulk; each bulk action lists what it will touch
   before it runs. Repositories in groups whose name starts with `_` can be
   left out: see [Groups set aside](#groups-set-aside).
-- **Repository.** Branch list, commit graph and a read-only view of each
-  commit. Check out, create, rename, delete (local and remote), set upstream,
+- **Repository.** Branch and tag list, commit graph labelled with both, and a
+  read-only view of each commit. Check out, create, rename, delete (local and remote), set upstream,
   fetch, pull, push, merge and rebase. Drag one branch onto another to merge
   or rebase.
 - **Uncommitted changes.** The files changed, staged or not, and the untracked

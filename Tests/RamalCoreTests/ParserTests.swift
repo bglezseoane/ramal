@@ -168,6 +168,33 @@ import Testing
     }
 }
 
+@Suite struct TagsTests {
+    private func line(_ ref: String, _ type: String, _ hash: String, _ peeledType: String = "", _ peeled: String = "") -> String {
+        [ref, type, hash, peeledType, peeled].joined(separator: "\u{1f}")
+    }
+
+    @Test func pointsAnnotatedTagsAtTheirCommit() {
+        let output = [
+            line("refs/tags/v1.0", "commit", "aaa"),
+            line("refs/tags/release/v2", "tag", "ttt", "commit", "bbb"),
+        ].joined(separator: "\n") + "\n"
+        let tags = Tags.parse(output)
+        #expect(tags.map(\.name) == ["v1.0", "release/v2"])
+        #expect(tags.map(\.hash) == ["aaa", "bbb"])
+        #expect(tags[1].ref == "refs/tags/release/v2")
+    }
+
+    @Test func skipsTagsOfTreesAndBlobsAndMalformedLines() {
+        let output = [
+            line("refs/tags/tree", "tree", "aaa"),
+            line("refs/tags/blob", "tag", "ttt", "blob", "bbb"),
+            "garbage",
+            line("refs/tags/ok", "commit", "ccc"),
+        ].joined(separator: "\n")
+        #expect(Tags.parse(output).map(\.name) == ["ok"])
+    }
+}
+
 @Suite struct CommitsTests {
     @Test func parsesRecords() {
         let output = "h1\u{1f}p1 p2\u{1f}Ann\u{1f}1700000000\u{1f}Merge; with: odd | chars\u{1e}\n"

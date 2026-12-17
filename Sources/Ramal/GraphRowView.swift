@@ -62,25 +62,27 @@ struct CommitRow: View {
     let row: GraphRow
     let lanes: Int
     let refs: [Branch]
+    let tags: [Tag]
     let selected: Bool
 
-    /// Branch labels shown before the rest collapse into "+n".
-    private static let tagLimit = 2
+    /// Labels shown before the rest collapse into "+n".
+    private static let labelLimit = 2
 
     var body: some View {
+        let labels = self.labels
         HStack(spacing: 8) {
             GraphCell(row: row, lanes: lanes)
-            ForEach(sortedRefs.prefix(Self.tagLimit)) { branch in
-                RefTag(branch: branch)
+            ForEach(labels.prefix(Self.labelLimit)) { label in
+                RefTag(label: label)
                     .frame(maxWidth: 180)
                     .fixedSize()
             }
-            if refs.count > Self.tagLimit {
-                Text("+\(refs.count - Self.tagLimit)")
+            if labels.count > Self.labelLimit {
+                Text("+\(labels.count - Self.labelLimit)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize()
-                    .help(sortedRefs.dropFirst(Self.tagLimit).map(\.name).joined(separator: "\n"))
+                    .help(labels.dropFirst(Self.labelLimit).map(\.name).joined(separator: "\n"))
             }
             // The subject takes what the fixed columns leave.
             Text(row.commit.subject)
@@ -106,11 +108,8 @@ struct CommitRow: View {
         .contentShape(Rectangle())
     }
 
-    /// The checked-out branch first, then local ones, then remote ones.
-    private var sortedRefs: [Branch] {
-        refs.sorted { a, b in
-            let rank = { (branch: Branch) in branch.isHead ? 0 : (branch.isRemote ? 2 : 1) }
-            return (rank(a), a.name) < (rank(b), b.name)
-        }
+    /// The checked-out branch first, then local ones, then tags, then remote ones.
+    private var labels: [RefLabel] {
+        (refs.map(RefLabel.init) + tags.map(RefLabel.init)).sorted { ($0.kind, $0.name) < ($1.kind, $1.name) }
     }
 }

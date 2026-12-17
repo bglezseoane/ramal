@@ -113,29 +113,68 @@ struct StateBadge: View {
     }
 }
 
-/// The label of a branch pointing at a commit in the graph.
+/// A branch or tag pointing at a commit in the graph.
+struct RefLabel: Identifiable {
+    /// In display order.
+    enum Kind: Int, Comparable {
+        case head, local, tag, remote
+        static func < (a: Kind, b: Kind) -> Bool { a.rawValue < b.rawValue }
+    }
+
+    let id: String
+    let name: String
+    let kind: Kind
+
+    init(_ branch: Branch) {
+        id = branch.ref
+        name = branch.name
+        kind = branch.isHead ? .head : (branch.isRemote ? .remote : .local)
+    }
+
+    init(_ tag: Tag) {
+        id = tag.ref
+        name = tag.name
+        kind = .tag
+    }
+}
+
+/// The label of a branch or tag pointing at a commit in the graph.
 struct RefTag: View {
-    let branch: Branch
+    let label: RefLabel
 
     var body: some View {
         HStack(spacing: 3) {
-            if branch.isHead {
-                Image(systemName: "checkmark").font(.system(size: 8, weight: .heavy))
-            } else if branch.isRemote {
-                Image(systemName: "cloud").font(.system(size: 8, weight: .semibold))
+            switch label.kind {
+            case .head: Image(systemName: "checkmark").font(.system(size: 8, weight: .heavy))
+            case .remote: Image(systemName: "cloud").font(.system(size: 8, weight: .semibold))
+            case .tag: Image(systemName: "tag").font(.system(size: 8, weight: .semibold))
+            case .local: EmptyView()
             }
-            Text(branch.name).lineLimit(1).truncationMode(.middle)
+            Text(label.name).lineLimit(1).truncationMode(.middle)
         }
         .font(.caption.weight(.medium))
         .padding(.horizontal, 6)
         .padding(.vertical, 1.5)
-        .foregroundStyle(branch.isHead ? Color.white : (branch.isRemote ? Color.secondary : Color.accentColor))
+        .foregroundStyle(foreground)
         .background(background, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
     }
 
+    private var foreground: Color {
+        switch label.kind {
+        case .head: return .white
+        case .local: return .accentColor
+        case .tag: return .orange
+        case .remote: return .secondary
+        }
+    }
+
     private var background: Color {
-        if branch.isHead { return .accentColor }
-        return branch.isRemote ? Color.secondary.opacity(0.14) : Color.accentColor.opacity(0.14)
+        switch label.kind {
+        case .head: return .accentColor
+        case .local: return Color.accentColor.opacity(0.14)
+        case .tag: return Color.orange.opacity(0.14)
+        case .remote: return Color.secondary.opacity(0.14)
+        }
     }
 }
 

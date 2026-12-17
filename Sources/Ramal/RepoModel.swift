@@ -52,6 +52,8 @@ final class RepoModel {
     private(set) var status: RepoStatus
     private(set) var branches: [Branch]
     private(set) var refsByHash: [String: [Branch]] = [:]
+    private(set) var tags: [Tag] = []
+    private(set) var tagsByHash: [String: [Tag]] = [:]
     private(set) var remotes: [String] = []
     private(set) var rows: [GraphRow] = []
     private(set) var graphLanes = 1
@@ -156,6 +158,11 @@ final class RepoModel {
         return branches.first { $0.ref == ref }
     }
 
+    func tag(_ ref: String?) -> Tag? {
+        guard let ref else { return nil }
+        return tags.first { $0.ref == ref }
+    }
+
     // MARK: Loading
 
     func load() async {
@@ -192,7 +199,8 @@ final class RepoModel {
         do {
             async let freshStatus = repository.status()
             async let freshBranches = repository.branches()
-            let (status, branches) = try await (freshStatus, freshBranches)
+            async let freshTags = repository.tags()
+            let (status, branches, tags) = try await (freshStatus, freshBranches, freshTags)
             let progress = await repository.inProgress()
             let conflicts = status.conflicts > 0 ? try await repository.conflicts() : []
             let changes = status.changes > status.conflicts ? try await repository.changes() : []
@@ -200,6 +208,10 @@ final class RepoModel {
             if branches != self.branches {
                 self.branches = branches
                 refsByHash = Dictionary(grouping: branches, by: \.hash)
+            }
+            if tags != self.tags {
+                self.tags = tags
+                tagsByHash = Dictionary(grouping: tags, by: \.hash)
             }
             if progress != inProgress { inProgress = progress }
             update(conflicts)
@@ -287,11 +299,11 @@ final class RepoModel {
         }
     }
 
-    /// Selects a branch and shows its tip in the graph.
-    func reveal(_ branch: Branch) {
-        if rows.contains(where: { $0.id == branch.hash }) {
-            selectedCommit = branch.hash
-            scrollTarget = branch.hash
+    /// Selects a commit, such as a branch tip or a tagged one, and scrolls the graph to it.
+    func reveal(_ hash: String) {
+        if rows.contains(where: { $0.id == hash }) {
+            selectedCommit = hash
+            scrollTarget = hash
         }
     }
 
