@@ -32,11 +32,9 @@ extension Sandbox {
             "edited.txt", "staged.txt", "both.txt", "new.txt", "gone.txt", "staged then gone.txt", "link",
             "dir/new name ñ.txt", "untracked.txt", "folder/",
         ])
-        #expect(files.map(\.kind) == [
-            .modified, .modified, .modified, .added, .deleted, .deleted, .typeChanged, .renamed, .untracked, .untracked,
-        ])
-        #expect(files.map(\.staging) == [
-            .unstaged, .staged, .partly, .staged, .unstaged, .partly, .unstaged, .staged, .unstaged, .unstaged,
+        #expect(files.map(\.staged) == [nil, .modified, .modified, .added, nil, .modified, nil, .renamed, nil, nil])
+        #expect(files.map(\.unstaged) == [
+            .modified, nil, .modified, nil, .deleted, .deleted, .typeChanged, nil, .untracked, .untracked,
         ])
         #expect(files[7].originalPath == "old name.txt")
         #expect(files[0].originalPath == nil)
@@ -44,8 +42,8 @@ extension Sandbox {
 
     @Test func titlesSayWhatHappenedToTheFile() {
         let files = Changes.parse("2 R. N... 100644 100644 100644 a b R100 new.txt\0old.txt\0? other.txt\0")
-        #expect(files[0].title == "renamed from old.txt")
-        #expect(files[1].title == "untracked")
+        #expect(files[0].title(of: .renamed) == "renamed from old.txt")
+        #expect(files[1].title(of: .untracked) == "untracked")
     }
 
     @Test func untrackedTextIsShownAsAddedLines() {
@@ -63,7 +61,7 @@ extension Sandbox {
         try box.write("new\n", to: "new file.txt")
         let files = try await box.repo.changes()
         #expect(files.map(\.path) == ["file.txt", "new file.txt"])
-        #expect(files.map(\.kind) == [.modified, .untracked])
+        #expect(files.map(\.unstaged) == [.modified, .untracked])
     }
 
     @Test func cleanRepoHasNoChanges() async throws {
@@ -72,17 +70,18 @@ extension Sandbox {
         #expect(try await box.repo.changes().isEmpty)
     }
 
-    @Test func diffHoldsStagedAndUnstagedLines() async throws {
+    @Test func diffSplitsStagedFromUnstaged() async throws {
         let box = try await Sandbox()
         try await box.commit("base", file: "file.txt", content: "one\ntwo\n")
         try box.write("one\ntwo\nstaged\n", to: "file.txt")
         try await box.repo.run(.stage(path: "file.txt"))
         try box.write("one\ntwo\nstaged\nunstaged\n", to: "file.txt")
         let file = try #require(try await box.repo.changes().first)
-        #expect(file.staging == .partly)
-        let diff = await box.repo.diff(of: file)
-        #expect(diff.contains("+staged\n+unstaged"))
-        #expect(!diff.contains("+one"))
+        #expect(file.staged == .modified && file.unstaged == .modified)
+        let staged = await box.repo.diff(of: file, staged: true)
+        #expect(staged.contains("+staged") && !staged.contains("+unstaged"))
+        let unstaged = await box.repo.diff(of: file, staged: false)
+        #expect(unstaged.contains("+unstaged") && !unstaged.contains("+staged"))
     }
 
     @Test func diffOfAnUntrackedFileIsItsContent() async throws {
@@ -90,7 +89,7 @@ extension Sandbox {
         try await box.commit("base")
         try box.write("hello\n", to: "new.txt")
         let file = try #require(try await box.repo.changes().first)
-        #expect(await box.repo.diff(of: file) == "+hello\n")
+        #expect(await box.repo.diff(of: file, staged: false) == "+hello\n")
     }
 
     @Test func diffExplainsWhatItCannotShow() async throws {
@@ -100,8 +99,8 @@ extension Sandbox {
         try Data([0xFF, 0xFE, 0x00]).write(to: box.work.appendingPathComponent("blob.bin"))
         let files = try await box.repo.changes()
         #expect(files.map(\.path) == ["blob.bin", "folder/"])
-        #expect(await box.repo.diff(of: files[0]) == "A binary or very large file: its content is not shown.")
-        #expect(await box.repo.diff(of: files[1]) == "An untracked folder.")
+        #expect(await box.repo.diff(of: files[0], staged: false) == "A binary or very large file: its content is not shown.")
+        #expect(await box.repo.diff(of: files[1], staged: false) == "An untracked folder.")
     }
 
     @Test func diffWorksBeforeTheFirstCommit() async throws {
@@ -109,8 +108,8 @@ extension Sandbox {
         try box.write("first\n", to: "file.txt")
         try await box.repo.run(.stage(path: "file.txt"))
         let file = try #require(try await box.repo.changes().first)
-        #expect(file.kind == .added)
-        #expect(await box.repo.diff(of: file).contains("+first"))
+        #expect(file.staged == .added)
+        #expect(await box.repo.diff(of: file, staged: true).contains("+first"))
     }
 
     @Test func diffOfARenameShowsBothNames() async throws {
@@ -118,8 +117,8 @@ extension Sandbox {
         try await box.commit("base", file: "old.txt", content: "same\ncontent\nhere\n")
         try await Git.run(["mv", "old.txt", "new.txt"], in: box.work)
         let file = try #require(try await box.repo.changes().first)
-        #expect(file.kind == .renamed)
-        let diff = await box.repo.diff(of: file)
+        #expect(file.staged == .renamed)
+        let diff = await box.repo.diff(of: file, staged: true)
         #expect(diff.contains("rename from old.txt") && diff.contains("rename to new.txt"))
     }
 }

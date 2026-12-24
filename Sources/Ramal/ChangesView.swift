@@ -25,13 +25,14 @@ extension ChangedFile.Kind {
     }
 }
 
-extension ChangedFile.Staging {
-    var title: String {
-        switch self {
-        case .unstaged: return ""
-        case .partly: return "partly staged"
-        case .staged: return "staged"
-        }
+extension ChangedFile {
+    /// The working tree side when there is one, else the staged one.
+    var kind: Kind { unstaged ?? staged ?? .modified }
+    var title: String { title(of: kind) }
+
+    var stagingTitle: String {
+        guard staged != nil else { return "" }
+        return unstaged == nil ? "staged" : "partly staged"
     }
 }
 
@@ -53,7 +54,7 @@ struct ChangeList: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Spacer(minLength: 8)
-                        Text(file.staging.title)
+                        Text(file.stagingTitle)
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -89,7 +90,7 @@ struct ChangeDetail: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .textSelection(.enabled)
-                    Text(file.staging == .unstaged ? file.title : file.title + ", " + file.staging.title)
+                    Text(file.staged == nil ? file.title : file.title + ", " + file.stagingTitle)
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }

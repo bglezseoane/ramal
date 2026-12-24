@@ -101,21 +101,25 @@ public struct Repository: Hashable, Sendable {
         Changes.parse(try await Git.run(Conflicts.arguments, in: url))
     }
 
-    /// What is not committed in a file, staged or not, as a patch; a line
-    /// of explanation when there is no text to show.
-    public func diff(of file: ChangedFile) async -> String {
-        if file.kind == .untracked {
+    /// One side of a change as a patch: what is staged, or what is not yet.
+    /// A line of explanation when there is no text to show.
+    public func diff(of file: ChangedFile, staged: Bool) async -> String {
+        if !staged, file.unstaged == .untracked {
             if file.path.hasSuffix("/") { return "An untracked folder." }
             guard let data = try? Data(contentsOf: url.appendingPathComponent(file.path)),
                   data.count <= Repository.conflictTextLimit, let text = String(data: data, encoding: .utf8)
             else { return "A binary or very large file: its content is not shown." }
             return Changes.patch(ofNew: text)
         }
-        // Before the first commit there is no HEAD to compare with, only the empty tree.
-        let base = await hasHead() ? "HEAD" : "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-        let paths = [file.originalPath, file.path].compactMap { $0 }
+        var arguments = ["diff", "--no-color", "--no-ext-diff", "-M"]
+        if staged {
+            // Before the first commit there is no HEAD to compare with, only the empty tree.
+            arguments += ["--cached", await hasHead() ? "HEAD" : "4b825dc642cb6eb9a060e54bf8d69288fbee4904"]
+        }
+        // Only the index knows where a renamed file comes from.
+        let paths = staged ? [file.originalPath, file.path].compactMap { $0 } : [file.path]
         do {
-            return try await Git.run(["diff", "--no-color", "--no-ext-diff", "-M", base, "--"] + paths, in: url)
+            return try await Git.run(arguments + ["--"] + paths, in: url)
         } catch {
             return error.localizedDescription
         }

@@ -6,20 +6,17 @@ public struct ChangedFile: Identifiable, Hashable, Sendable {
         case modified, added, deleted, renamed, copied, typeChanged, untracked
     }
 
-    /// How much of the change is in the index.
-    public enum Staging: Sendable {
-        case unstaged, partly, staged
-    }
-
     public let path: String
     /// Where a renamed or copied file comes from.
     public let originalPath: String?
-    public let kind: Kind
-    public let staging: Staging
+    /// What the index holds against the last commit; nil when nothing is staged.
+    public let staged: Kind?
+    /// What the working tree holds against the index; `.untracked` for a path git does not know.
+    public let unstaged: Kind?
 
     public var id: String { path }
 
-    public var title: String {
+    public func title(of kind: Kind) -> String {
         switch kind {
         case .modified: return "modified"
         case .added: return "added"
@@ -51,7 +48,7 @@ public enum Changes {
                 guard fields.count == 10 else { continue }
                 files.append(file(String(fields[9]), from: original, xy: fields[1]))
             } else if record.hasPrefix("? ") {
-                files.append(ChangedFile(path: String(record.dropFirst(2)), originalPath: nil, kind: .untracked, staging: .unstaged))
+                files.append(ChangedFile(path: String(record.dropFirst(2)), originalPath: nil, staged: nil, unstaged: .untracked))
             }
         }
         return files
@@ -66,19 +63,18 @@ public enum Changes {
     }
 
     private static func file(_ path: String, from original: String?, xy: Substring) -> ChangedFile {
-        let index = xy.first ?? ".", tree = xy.last ?? "."
-        // A file deleted from the working tree is gone, whatever was staged before.
-        let letter = tree == "D" || index == "." ? tree : index
-        let kind: ChangedFile.Kind
+        ChangedFile(path: path, originalPath: original, staged: kind(xy.first ?? "."), unstaged: kind(xy.last ?? "."))
+    }
+
+    private static func kind(_ letter: Character) -> ChangedFile.Kind? {
         switch letter {
-        case "A": kind = .added
-        case "D": kind = .deleted
-        case "R": kind = .renamed
-        case "C": kind = .copied
-        case "T": kind = .typeChanged
-        default: kind = .modified
+        case ".": return nil
+        case "A": return .added
+        case "D": return .deleted
+        case "R": return .renamed
+        case "C": return .copied
+        case "T": return .typeChanged
+        default: return .modified
         }
-        let staging: ChangedFile.Staging = index == "." ? .unstaged : tree == "." ? .staged : .partly
-        return ChangedFile(path: path, originalPath: original, kind: kind, staging: staging)
     }
 }

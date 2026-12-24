@@ -564,7 +564,7 @@ final class RepoModel {
     private func loadChangeDetail() {
         guard let file = selectedChangeFile else { return }
         Task {
-            let patch = await repository.diff(of: file)
+            let patch = await repository.diff(of: file, staged: file.unstaged == nil)
             let detail = await Task.detached { Patch.attributed(patch) }.value
             if selectedChangeFile == file, changeDetail?.text != detail.0 { changeDetail = detail }
         }
