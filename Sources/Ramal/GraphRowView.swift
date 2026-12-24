@@ -84,7 +84,7 @@ struct ChangesRow: View {
                 .fontWeight(.medium)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text("Commit Changes")
+            Text(staged + unstaged == 0 ? "Amend Last Commit" : "Commit Changes")
                 .italic()
                 .lineLimit(1)
                 .foregroundStyle(.secondary)
@@ -98,7 +98,8 @@ struct ChangesRow: View {
     }
 
     private var title: String {
-        [(staged, "staged"), (unstaged, "unstaged")]
+        if staged + unstaged == 0 { return "No changes" }
+        return [(staged, "staged"), (unstaged, "unstaged")]
             .filter { $0.0 > 0 }
             .map { "\($0.0) \($0.1)" }
             .joined(separator: ", ")

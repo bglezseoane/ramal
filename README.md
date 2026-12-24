@@ -35,9 +35,10 @@ that are gone.
 - **Committing.** What is not committed is the first row of the history. Pick
   it to stage, unstage or discard each file, or all of them, read their
   patches, write a message and commit with `⌘↩`; **Amend last commit**
-  replaces the last one. A file staged in part is listed on both sides.
-  Discarding always asks first, keeps what is staged, and moves untracked
-  files to the Trash. If git or a hook refuses the commit, the message stays.
+  replaces the last one, and with nothing changed it rewords it. A file
+  staged in part is listed on both sides. Discarding always asks first, keeps
+  what is staged, and moves the files git holds no copy of to the Trash. If
+  git or a hook refuses the commit, the message stays.
 - **Conflicts.** When a merge, rebase, cherry-pick or revert stops, the files
   in conflict are listed. Resolve each one whole, with one side or the other,
   or block by block: both sides are shown next to each other, to keep one, the

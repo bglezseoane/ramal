@@ -334,7 +334,8 @@ final class AppModel {
 
     private func park(_ model: RepoModel?) {
         guard let model else { return }
-        if model.busy != nil || model.error != nil {
+        // A commit message being written must be there on the way back.
+        if model.busy != nil || model.error != nil || !model.draft.isEmpty || model.amend {
             parked[model.repo.path] = model
         } else {
             parked[model.repo.path] = nil

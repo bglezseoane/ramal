@@ -138,7 +138,7 @@ struct ConflictDetail: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
-            .help("Back to the history")
+            .help("Close")
         }
         .controlSize(.small)
         .padding(.horizontal, 12)

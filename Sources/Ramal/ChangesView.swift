@@ -102,6 +102,12 @@ struct CommitPanel: View {
             Divider()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    if model.changes.isEmpty {
+                        Text("Nothing to commit. Amend can still reword the last commit.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .padding(12)
+                    }
                     if !model.unstagedFiles.isEmpty {
                         sectionHeader("Unstaged", count: model.unstagedFiles.count) {
                             Button("Discard All…") { model.discardAll() }
@@ -212,7 +218,7 @@ private struct ChangeRow: View {
                 if staged {
                     Button("Unstage") { model.unstage(file) }
                 } else {
-                    Button(kind == .untracked ? "Trash…" : "Discard…") { model.discard(file) }
+                    Button(file.hasNoCopyInGit ? "Trash…" : "Discard…") { model.discard(file) }
                     Button("Stage") { model.stage(file) }
                 }
             }

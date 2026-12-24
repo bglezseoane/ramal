@@ -341,7 +341,7 @@ private struct GraphList: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    if !model.changes.isEmpty {
+                    if model.showsChangesRow {
                         ChangesRow(
                             staged: model.stagedFiles.count, unstaged: model.unstagedFiles.count,
                             lanes: model.graphLanes, selected: model.changesSelected
@@ -391,7 +391,7 @@ private struct GraphList: View {
                     guard direction == .down, let first = model.rows.first?.id else { return }
                     model.selectedCommit = first
                     proxy.scrollTo(first)
-                } else if direction == .up, !model.changes.isEmpty, model.selectedCommit == model.rows.first?.id {
+                } else if direction == .up, model.showsChangesRow, model.selectedCommit == model.rows.first?.id {
                     model.changesSelected = true
                     proxy.scrollTo(GraphList.changesRow)
                 } else if let target = neighbour(direction) {

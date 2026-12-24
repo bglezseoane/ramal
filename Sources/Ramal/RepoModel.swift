@@ -116,7 +116,11 @@ final class RepoModel {
     var selectedCommit: String? {
         didSet {
             guard selectedCommit != oldValue else { return }
-            if selectedCommit != nil { changesSelected = false }
+            if selectedCommit != nil {
+                changesSelected = false
+                // The conflict would keep the detail column otherwise.
+                selectedConflict = nil
+            }
             loadDetail()
         }
     }
@@ -586,6 +590,10 @@ final class RepoModel {
     var stagedFiles: [ChangedFile] { changes.filter { $0.staged != nil } }
     var unstagedFiles: [ChangedFile] { changes.filter { $0.unstaged != nil } }
 
+    /// The row above the history that opens the commit panel. It stays
+    /// with nothing to commit, as long as there is a commit to amend.
+    var showsChangesRow: Bool { !changes.isEmpty || status.oid != nil }
+
     var canCommit: Bool {
         busy == nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (amend || !stagedFiles.isEmpty)
     }
@@ -596,7 +604,7 @@ final class RepoModel {
 
     private func update(_ files: [ChangedFile]) {
         if files != changes { changes = files }
-        if files.isEmpty, changesSelected { changesSelected = false }
+        if changesSelected, !showsChangesRow { changesSelected = false }
         let gone = expanded.filter { !has($0) }
         if !gone.isEmpty {
             expanded.subtract(gone)
@@ -640,22 +648,30 @@ final class RepoModel {
         run([.unstage(paths: paths, hasHead: status.oid != nil)], label: "Unstaging \(file.path)")
     }
 
+    /// Only the paths listed: `git add --all` would also take files in
+    /// conflict, marking them resolved, and files the list never showed.
     func stageAll() {
-        run([.stageAll], label: "Staging everything")
+        run([.stage(paths: unstagedFiles.map(\.path))], label: "Staging everything")
     }
 
     func unstageAll() {
-        // `:/` is the top of the working tree, wherever git runs.
-        run([.unstage(paths: [":/"], hasHead: status.oid != nil)], label: "Unstaging everything")
+        let paths = stagedFiles.flatMap { [$0.originalPath, $0.path].compactMap { $0 } }
+        run([.unstage(paths: paths, hasHead: status.oid != nil)], label: "Unstaging everything")
+    }
+
+    /// What makes git forget the paths it was only told will be added.
+    private func forgetting(_ files: [ChangedFile]) -> [GitOperation] {
+        let paths = files.filter { $0.unstaged == .added }.map(\.path)
+        return paths.isEmpty ? [] : [.unstage(paths: paths, hasHead: false)]
     }
 
     /// Asks before throwing away what is not staged in a file.
     func discard(_ file: ChangedFile) {
-        if file.unstaged == .untracked {
+        if file.hasNoCopyInGit {
             confirmation = Confirmation(
                 title: "Move “\(file.path)” to the Trash?",
-                message: "Git does not track this file, so the Trash is the only copy.",
-                action: "Move to Trash", label: "Discarding \(file.path)", operations: [], trash: [file.path])
+                message: "Git holds no copy of it, so the Trash will be the only one.",
+                action: "Move to Trash", label: "Discarding \(file.path)", operations: forgetting([file]), trash: [file.path])
         } else {
             confirmation = Confirmation(
                 title: "Discard the changes in “\(file.path)”?",
@@ -666,8 +682,9 @@ final class RepoModel {
 
     /// Asks before throwing away everything that is not staged.
     func discardAll() {
-        let untracked = unstagedFiles.filter { $0.unstaged == .untracked }.map(\.path)
-        let tracked = unstagedFiles.filter { $0.unstaged != .untracked }.map(\.path)
+        let copyless = unstagedFiles.filter(\.hasNoCopyInGit)
+        let untracked = copyless.map(\.path)
+        let tracked = unstagedFiles.filter { !$0.hasNoCopyInGit }.map(\.path)
         guard !untracked.isEmpty || !tracked.isEmpty else { return }
         var parts: [String] = []
         if !tracked.isEmpty {
@@ -675,13 +692,13 @@ final class RepoModel {
         }
         if !untracked.isEmpty {
             parts.append(untracked.count == 1
-                ? "1 untracked file will go to the Trash." : "\(untracked.count) untracked files will go to the Trash.")
+                ? "1 new file or folder will go to the Trash." : "\(untracked.count) new files or folders will go to the Trash.")
         }
         parts.append("What is staged stays.")
         confirmation = Confirmation(
             title: "Discard all unstaged changes?", message: parts.joined(separator: " "),
             action: "Discard All", label: "Discarding changes",
-            operations: tracked.isEmpty ? [] : [.discard(paths: tracked)], trash: untracked)
+            operations: (tracked.isEmpty ? [] : [.discard(paths: tracked)]) + forgetting(copyless), trash: untracked)
     }
 
     /// Carries out what a confirmation asked for.
