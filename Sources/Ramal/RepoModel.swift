@@ -3,11 +3,30 @@ import Observation
 import RamalCore
 import SwiftUI
 
-/// The patch of a commit, ready to draw.
-struct CommitDetail {
-    let commit: Commit
+/// A patch ready to draw.
+struct PatchText: Equatable {
     let text: AttributedString
     let truncated: Bool
+}
+
+/// What a commit changed in one file.
+struct CommitFile: Identifiable {
+    let file: PatchFile
+    let patch: PatchText
+    var id: String { file.path }
+}
+
+/// A commit with its message and its patch, file by file.
+struct CommitDetail {
+    let commit: Commit
+    let message: String
+    let files: [CommitFile]
+}
+
+/// One side of an uncommitted change: the staged one or the other.
+struct ChangeKey: Hashable {
+    let path: String
+    let staged: Bool
 }
 
 /// A question that needs a name typed in.
@@ -31,6 +50,8 @@ struct Confirmation: Identifiable {
     let action: String
     let label: String
     let operations: [GitOperation]
+    /// Paths git does not track, to move to the Trash before the operations.
+    var trash: [String] = []
 }
 
 /// One branch dropped on another: merge or rebase?
@@ -71,8 +92,16 @@ final class RepoModel {
     private(set) var detail: CommitDetail?
     /// Paths with uncommitted changes, other than those in conflict.
     private(set) var changes: [ChangedFile] = []
-    /// The patch of the selected change.
-    private(set) var changeDetail: (text: AttributedString, truncated: Bool)?
+    /// The patches of the changes unfolded in the commit panel.
+    private(set) var patches: [ChangeKey: PatchText] = [:]
+    private(set) var expanded: Set<ChangeKey> = []
+    /// The commit message being written. It outlives the selection, and a
+    /// commit git refuses.
+    var draft = ""
+    /// Replace the last commit instead of adding one.
+    var amend = false {
+        didSet { if amend != oldValue { amendChanged() } }
+    }
     /// Label of the operation running, if any.
     private(set) var busy: String?
     /// What git said when it refused, verbatim.
@@ -87,27 +116,24 @@ final class RepoModel {
     var selectedCommit: String? {
         didSet {
             guard selectedCommit != oldValue else { return }
-            if selectedCommit != nil { selectedChange = nil }
+            if selectedCommit != nil { changesSelected = false }
             loadDetail()
         }
     }
-    /// Path of the uncommitted change whose patch is shown under the history.
-    var selectedChange: String? {
+    /// Whether the row of uncommitted changes is the one selected: the
+    /// commit panel is shown then.
+    var changesSelected = false {
         didSet {
-            guard selectedChange != oldValue else { return }
-            if selectedChange != nil {
-                selectedCommit = nil
-                selectedConflict = nil
-            }
-            changeDetail = nil
-            loadChangeDetail()
+            guard changesSelected, !oldValue else { return }
+            selectedCommit = nil
+            selectedConflict = nil
         }
     }
-    /// Path of the conflict shown instead of the history.
+    /// Path of the conflict shown in the detail column.
     var selectedConflict: String? {
         didSet {
             guard selectedConflict != oldValue else { return }
-            if selectedConflict != nil { selectedChange = nil }
+            if selectedConflict != nil { changesSelected = false }
             conflictSource = nil
             loadConflictDocument()
         }
@@ -132,6 +158,8 @@ final class RepoModel {
     @ObservationIgnored private var operationTask: Task<String?, Never>?
     /// The text `conflictDocument` was read from.
     @ObservationIgnored private var conflictSource: String?
+    /// The message `amend` put in the draft, to take it back if untouched.
+    @ObservationIgnored private var amendedMessage: String?
 
     init(repo: CatalogRepo, url: URL, status: RepoStatus, branches: [Branch], app: AppModel) {
         self.repo = repo
@@ -285,16 +313,24 @@ final class RepoModel {
             detail = nil
             return
         }
+        if detail?.commit.hash != hash { detail = nil }
         Task {
-            let patch: String
+            var patch = "", message = commit.subject
             do {
-                patch = try await repository.show(hash)
+                async let shown = repository.show(hash)
+                async let written = repository.message(of: hash)
+                (patch, message) = try await (shown, written)
             } catch {
-                patch = error.localizedDescription
+                if selectedCommit == hash { self.error = error.localizedDescription }
             }
-            let (text, truncated) = await Task.detached { Patch.attributed(patch) }.value
+            let files = await Task.detached { [patch] in
+                PatchFiles.parse(patch).map { file -> CommitFile in
+                    let (text, truncated) = Patch.attributed(file.text)
+                    return CommitFile(file: file, patch: PatchText(text: text, truncated: truncated))
+                }
+            }.value
             if selectedCommit == hash {
-                detail = CommitDetail(commit: commit, text: text, truncated: truncated)
+                detail = CommitDetail(commit: commit, message: message, files: files)
             }
         }
     }
@@ -547,26 +583,156 @@ final class RepoModel {
 
     // MARK: Uncommitted changes
 
-    var selectedChangeFile: ChangedFile? {
-        changes.first { $0.path == selectedChange }
+    var stagedFiles: [ChangedFile] { changes.filter { $0.staged != nil } }
+    var unstagedFiles: [ChangedFile] { changes.filter { $0.unstaged != nil } }
+
+    var canCommit: Bool {
+        busy == nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (amend || !stagedFiles.isEmpty)
+    }
+
+    private func has(_ key: ChangeKey) -> Bool {
+        changes.contains { $0.path == key.path && (key.staged ? $0.staged : $0.unstaged) != nil }
     }
 
     private func update(_ files: [ChangedFile]) {
         if files != changes { changes = files }
-        if selectedChange != nil, selectedChangeFile == nil {
-            selectedChange = nil
+        if files.isEmpty, changesSelected { changesSelected = false }
+        let gone = expanded.filter { !has($0) }
+        if !gone.isEmpty {
+            expanded.subtract(gone)
+            for key in gone { patches[key] = nil }
+        }
+        // A file may have been edited since its patch was read.
+        for key in expanded { loadPatch(key) }
+    }
+
+    /// Unfolds or folds the patch of one side of a change.
+    func toggle(_ key: ChangeKey) {
+        if expanded.remove(key) != nil {
+            patches[key] = nil
         } else {
-            // The file may have been edited since its patch was read.
-            loadChangeDetail()
+            expanded.insert(key)
+            loadPatch(key)
         }
     }
 
-    private func loadChangeDetail() {
-        guard let file = selectedChangeFile else { return }
+    private func loadPatch(_ key: ChangeKey) {
+        guard let file = changes.first(where: { $0.path == key.path }) else { return }
         Task {
-            let patch = await repository.diff(of: file, staged: file.unstaged == nil)
-            let detail = await Task.detached { Patch.attributed(patch) }.value
-            if selectedChangeFile == file, changeDetail?.text != detail.0 { changeDetail = detail }
+            let patch = await repository.diff(of: file, staged: key.staged)
+            let (text, truncated) = await Task.detached {
+                // Only the hunks, as in a commit: the row already names the file.
+                // What is not a patch (an untracked file, a note) is shown whole.
+                Patch.attributed(PatchFiles.parse(patch).first?.text ?? patch)
+            }.value
+            let fresh = PatchText(text: text, truncated: truncated)
+            if expanded.contains(key), patches[key] != fresh { patches[key] = fresh }
+        }
+    }
+
+    func stage(_ file: ChangedFile) {
+        run([.stage(paths: [file.path])], label: "Staging \(file.path)")
+    }
+
+    func unstage(_ file: ChangedFile) {
+        // Git needs both names to take a rename out of the index.
+        let paths = [file.originalPath, file.path].compactMap { $0 }
+        run([.unstage(paths: paths, hasHead: status.oid != nil)], label: "Unstaging \(file.path)")
+    }
+
+    func stageAll() {
+        run([.stageAll], label: "Staging everything")
+    }
+
+    func unstageAll() {
+        // `:/` is the top of the working tree, wherever git runs.
+        run([.unstage(paths: [":/"], hasHead: status.oid != nil)], label: "Unstaging everything")
+    }
+
+    /// Asks before throwing away what is not staged in a file.
+    func discard(_ file: ChangedFile) {
+        if file.unstaged == .untracked {
+            confirmation = Confirmation(
+                title: "Move “\(file.path)” to the Trash?",
+                message: "Git does not track this file, so the Trash is the only copy.",
+                action: "Move to Trash", label: "Discarding \(file.path)", operations: [], trash: [file.path])
+        } else {
+            confirmation = Confirmation(
+                title: "Discard the changes in “\(file.path)”?",
+                message: "The unstaged changes in this file will be lost. What is staged stays.",
+                action: "Discard", label: "Discarding \(file.path)", operations: [.discard(paths: [file.path])])
+        }
+    }
+
+    /// Asks before throwing away everything that is not staged.
+    func discardAll() {
+        let untracked = unstagedFiles.filter { $0.unstaged == .untracked }.map(\.path)
+        let tracked = unstagedFiles.filter { $0.unstaged != .untracked }.map(\.path)
+        guard !untracked.isEmpty || !tracked.isEmpty else { return }
+        var parts: [String] = []
+        if !tracked.isEmpty {
+            parts.append("The unstaged changes in \(tracked.count == 1 ? "1 file" : "\(tracked.count) files") will be lost.")
+        }
+        if !untracked.isEmpty {
+            parts.append(untracked.count == 1
+                ? "1 untracked file will go to the Trash." : "\(untracked.count) untracked files will go to the Trash.")
+        }
+        parts.append("What is staged stays.")
+        confirmation = Confirmation(
+            title: "Discard all unstaged changes?", message: parts.joined(separator: " "),
+            action: "Discard All", label: "Discarding changes",
+            operations: tracked.isEmpty ? [] : [.discard(paths: tracked)], trash: untracked)
+    }
+
+    /// Carries out what a confirmation asked for.
+    func confirmed(_ confirmation: Confirmation) {
+        Task {
+            if !confirmation.trash.isEmpty {
+                do {
+                    try repository.trash(confirmation.trash)
+                } catch {
+                    self.error = error.localizedDescription
+                    await refresh()
+                    return
+                }
+            }
+            if confirmation.operations.isEmpty {
+                await refresh()
+            } else {
+                await perform(confirmation.operations, label: confirmation.label)
+            }
+        }
+    }
+
+    /// Commits what is staged with the draft as message. The draft is kept
+    /// when git, or a hook, refuses.
+    func commit() {
+        guard canCommit else { return }
+        let message = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let amending = amend
+        Task {
+            guard await perform([.commit(message: message, amend: amending)], label: amending ? "Amending" : "Committing")
+            else { return }
+            amendedMessage = nil
+            draft = ""
+            amend = false
+            if changes.isEmpty, let oid = status.oid { reveal(oid) }
+        }
+    }
+
+    private func amendChanged() {
+        if amend {
+            guard draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            Task {
+                guard let message = try? await repository.message(of: "HEAD"), amend,
+                      draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                else { return }
+                draft = message
+                amendedMessage = message
+            }
+        } else if let amendedMessage, draft == amendedMessage {
+            draft = ""
+            self.amendedMessage = nil
         }
     }
 

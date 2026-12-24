@@ -2,7 +2,8 @@
 import AppKit
 import RamalCore
 
-/// Debug builds only: `Ramal -snapshot out.png [-select repo/path] [-commit YES] [-change YES]
+/// Debug builds only: `Ramal -snapshot out.png [-select repo/path] [-commit YES]
+/// [-change YES [-message text [-write YES]]]
 /// [-palette YES [-paletteQuery text]] [-resolve ours|theirs|both [-write YES]]
 /// [-open folder] [-snapshotDelay 6]` draws the window
 /// into a PNG and exits.
@@ -26,7 +27,14 @@ enum DebugSnapshot {
                 repo.selectedCommit = repo.rows.first?.id
             }
             if defaults.bool(forKey: "change"), let repo = model.repoModel {
-                repo.selectedChange = repo.changes.first?.path
+                repo.changesSelected = true
+                if let file = repo.changes.first {
+                    repo.toggle(ChangeKey(path: file.path, staged: file.unstaged == nil))
+                }
+                if let message = defaults.string(forKey: "message") {
+                    repo.draft = message
+                    if defaults.bool(forKey: "write") { repo.commit() }
+                }
             }
             if defaults.bool(forKey: "palette") { model.paletteShown = true }
             if let repo = model.repoModel, let pick = defaults.string(forKey: "resolve") {

@@ -15,8 +15,8 @@ an overview of the branches that need attention anywhere in the catalog: work
 not pushed, branches behind their upstream, uncommitted changes, upstreams
 that are gone.
 
-> **Status:** early. Ramal does not stage or commit yet; it sits beside your
-> editor and terminal.
+> **Status:** early. Ramal stages and commits whole files; staging part of a
+> file, stashing and editing history are still for your terminal.
 
 ## What it does
 
@@ -27,12 +27,17 @@ that are gone.
   fast-forward and clean up in bulk; each bulk action lists what it will touch
   before it runs. Repositories in groups whose name starts with `_` can be
   left out: see [Groups set aside](#groups-set-aside).
-- **Repository.** Branch and tag list, commit graph labelled with both, and a
-  read-only view of each commit. Check out, create, rename, delete (local and remote), set upstream,
+- **Repository.** Branch and tag list, commit graph labelled with both, and,
+  in a column on the right, each commit with its message and its patch file by
+  file. Check out, create, rename, delete (local and remote), set upstream,
   fetch, pull, push, merge and rebase. Drag one branch onto another to merge
   or rebase.
-- **Uncommitted changes.** The files changed, staged or not, and the untracked
-  ones are listed above the history; pick one to read its patch.
+- **Committing.** What is not committed is the first row of the history. Pick
+  it to stage, unstage or discard each file, or all of them, read their
+  patches, write a message and commit with `⌘↩`; **Amend last commit**
+  replaces the last one. A file staged in part is listed on both sides.
+  Discarding always asks first, keeps what is staged, and moves untracked
+  files to the Trash. If git or a hook refuses the commit, the message stays.
 - **Conflicts.** When a merge, rebase, cherry-pick or revert stops, the files
   in conflict are listed. Resolve each one whole, with one side or the other,
   or block by block: both sides are shown next to each other, to keep one, the
@@ -172,13 +177,15 @@ into a PNG and quit:
 
 ```sh
 swift run Ramal -manifestPath path/to/repos.csv -snapshot out.png \
-    [-select group/repo] [-open folder] [-commit YES] [-change YES] [-palette YES [-paletteQuery text]] \
-    [-resolve ours|theirs|both [-write YES]] [-snapshotDelay 6]
+    [-select group/repo] [-open folder] [-commit YES] [-change YES [-message text [-write YES]]] \
+    [-palette YES [-paletteQuery text]] [-resolve ours|theirs|both [-write YES]] [-snapshotDelay 6]
 ```
 
 `-manifestPath` and the other settings given this way apply to that run only.
-`-resolve` picks that side in every block of the conflict shown, and `-write`
-then writes and stages the file, so use them on a throwaway repository.
+`-change` opens the commit panel and `-message` fills its message. `-resolve`
+picks that side in every block of the conflict shown. `-write` then acts: it
+commits what is staged, or writes and stages the resolved file, so use it on
+a throwaway repository.
 
 ## Layout
 

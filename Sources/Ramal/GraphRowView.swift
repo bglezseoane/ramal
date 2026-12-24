@@ -58,6 +58,53 @@ struct GraphCell: View {
     }
 }
 
+/// The row above the history for what is not committed yet: selecting it
+/// opens the commit panel.
+struct ChangesRow: View {
+    let staged: Int
+    let unstaged: Int
+    let lanes: Int
+    let selected: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Canvas { context, size in
+                let x = Theme.laneWidth / 2, middle = size.height / 2
+                var line = Path()
+                line.move(to: CGPoint(x: x, y: middle))
+                line.addLine(to: CGPoint(x: x, y: size.height))
+                context.stroke(line, with: .color(Theme.lane(0)), style: StrokeStyle(lineWidth: 1.6, dash: [2, 3]))
+                // Hollow: a commit that does not exist yet.
+                let dot = Path(ellipseIn: CGRect(x: x - 4, y: middle - 4, width: 8, height: 8))
+                context.fill(dot, with: .color(Color(nsColor: .textBackgroundColor)))
+                context.stroke(dot, with: .color(Theme.lane(0)), lineWidth: 1.8)
+            }
+            .frame(width: CGFloat(lanes) * Theme.laneWidth, height: Theme.rowHeight)
+            Text(title)
+                .fontWeight(.medium)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text("Commit Changes")
+                .italic()
+                .lineLimit(1)
+                .foregroundStyle(.secondary)
+                .fixedSize()
+        }
+        .font(.callout)
+        .padding(.horizontal, 10)
+        .frame(height: Theme.rowHeight)
+        .background(selected ? Color.accentColor.opacity(0.18) : Color.clear)
+        .contentShape(Rectangle())
+    }
+
+    private var title: String {
+        [(staged, "staged"), (unstaged, "unstaged")]
+            .filter { $0.0 > 0 }
+            .map { "\($0.0) \($0.1)" }
+            .joined(separator: ", ")
+    }
+}
+
 struct CommitRow: View {
     let row: GraphRow
     let lanes: Int
@@ -88,17 +135,10 @@ struct CommitRow: View {
             Text(row.commit.subject)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text(row.commit.author)
-                .lineLimit(1)
-                .foregroundStyle(.secondary)
-                .frame(width: 120, alignment: .trailing)
+            // Author and hash are in the detail column.
             Text(row.commit.date.relative)
                 .lineLimit(1)
                 .foregroundStyle(.secondary)
-                .frame(width: 96, alignment: .trailing)
-            Text(row.commit.shortHash)
-                .font(.callout.monospaced())
-                .foregroundStyle(.tertiary)
                 .fixedSize()
         }
         .font(.callout)
@@ -106,6 +146,7 @@ struct CommitRow: View {
         .frame(height: Theme.rowHeight)
         .background(selected ? Color.accentColor.opacity(0.18) : Color.clear)
         .contentShape(Rectangle())
+        .help(row.commit.author + " · " + row.commit.shortHash)
     }
 
     /// The checked-out branch first, then local ones, then tags, then remote ones.

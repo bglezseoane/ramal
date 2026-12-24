@@ -15,33 +15,18 @@ struct RepoView: View {
             }
             HSplitView {
                 BranchList(model: model)
-                    .frame(minWidth: 190, idealWidth: 240, maxWidth: 320)
+                    .frame(minWidth: 170, idealWidth: 220, maxWidth: 300)
                 VSplitView {
                     if !model.conflicts.isEmpty || !model.resolvedPaths.isEmpty {
                         ConflictList(model: model)
                     }
-                    if !model.changes.isEmpty {
-                        ChangeList(model: model)
-                    }
-                    // A conflict being resolved takes the place of the history.
-                    if let file = model.selectedConflictFile {
-                        ConflictDetail(model: model, file: file)
-                            .frame(minHeight: 200, idealHeight: 520)
-                    } else {
-                        GraphList(model: model)
-                            .frame(minHeight: 160, idealHeight: 420)
-                        // The graph keeps the whole height until a change or a commit is picked.
-                        if let file = model.selectedChangeFile {
-                            ChangeDetail(model: model, file: file)
-                                .frame(minHeight: 110, idealHeight: 280)
-                        } else if model.selectedCommit != nil {
-                            CommitDetailView(model: model)
-                                .frame(minHeight: 110, idealHeight: 280)
-                        }
-                    }
+                    GraphList(model: model)
+                        .frame(minHeight: 160, idealHeight: 420)
                 }
-                .frame(minWidth: 420)
-                .layoutPriority(1)
+                .frame(minWidth: 320, idealWidth: 460)
+                detail
+                    .frame(minWidth: 360, idealWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
+                    .layoutPriority(1)
             }
         }
         .navigationTitle(model.repo.name)
@@ -54,7 +39,7 @@ struct RepoView: View {
             presenting: model.confirmation
         ) { confirmation in
             Button(confirmation.action, role: .destructive) {
-                model.run(confirmation.operations, label: confirmation.label)
+                model.confirmed(confirmation)
             }
             Button("Cancel", role: .cancel) {}
         } message: { confirmation in
@@ -75,6 +60,24 @@ struct RepoView: View {
             Button("Cancel", role: .cancel) {}
         } message: { drop in
             Text(drop.target.isHead || !model.canMerge(drop) ? "" : "Merging checks out \(drop.target.name) first.")
+        }
+    }
+
+    /// The column on the right: whatever is selected in the middle one.
+    @ViewBuilder private var detail: some View {
+        if let file = model.selectedConflictFile {
+            ConflictDetail(model: model, file: file)
+        } else if model.changesSelected {
+            CommitPanel(model: model)
+        } else if model.selectedCommit != nil {
+            CommitDetailView(model: model)
+        } else {
+            ContentUnavailableView(
+                "Nothing selected", systemImage: "sidebar.right",
+                description: Text(model.changes.isEmpty
+                    ? "Pick a commit to see what it changed."
+                    : "Pick a commit to see what it changed, or the uncommitted changes to commit them."))
+                .background(Color(nsColor: .textBackgroundColor))
         }
     }
 
@@ -328,6 +331,9 @@ private struct BranchMenu: View {
 // MARK: Graph
 
 private struct GraphList: View {
+    /// Identity of the row of uncommitted changes, to scroll to it.
+    static let changesRow = "uncommitted changes"
+
     @Bindable var model: RepoModel
     @FocusState private var focused: Bool
 
@@ -335,6 +341,17 @@ private struct GraphList: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
+                    if !model.changes.isEmpty {
+                        ChangesRow(
+                            staged: model.stagedFiles.count, unstaged: model.unstagedFiles.count,
+                            lanes: model.graphLanes, selected: model.changesSelected
+                        )
+                        .id(GraphList.changesRow)
+                        .onTapGesture {
+                            model.changesSelected.toggle()
+                            focused = true
+                        }
+                    }
                     ForEach(model.rows) { row in
                         CommitRow(
                             row: row, lanes: model.graphLanes,
@@ -369,11 +386,23 @@ private struct GraphList: View {
             .focused($focused)
             .focusEffectDisabled()
             .onMoveCommand { direction in
-                guard let target = neighbour(direction) else { return }
-                model.selectedCommit = target
-                proxy.scrollTo(target)
+                // The uncommitted changes sit above the first commit.
+                if model.changesSelected {
+                    guard direction == .down, let first = model.rows.first?.id else { return }
+                    model.selectedCommit = first
+                    proxy.scrollTo(first)
+                } else if direction == .up, !model.changes.isEmpty, model.selectedCommit == model.rows.first?.id {
+                    model.changesSelected = true
+                    proxy.scrollTo(GraphList.changesRow)
+                } else if let target = neighbour(direction) {
+                    model.selectedCommit = target
+                    proxy.scrollTo(target)
+                }
             }
-            .onExitCommand { model.selectedCommit = nil }
+            .onExitCommand {
+                model.selectedCommit = nil
+                model.changesSelected = false
+            }
             .onChange(of: model.scrollTarget) { _, target in
                 guard let target else { return }
                 withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(target, anchor: .center) }
@@ -398,76 +427,6 @@ private struct GraphList: View {
         }
         let next = current + (direction == .down ? 1 : -1)
         return model.rows.indices.contains(next) ? model.rows[next].id : nil
-    }
-}
-
-// MARK: Commit detail
-
-private struct CommitDetailView: View {
-    let model: RepoModel
-
-    var body: some View {
-        Group {
-            if let detail = model.detail {
-                VStack(alignment: .leading, spacing: 0) {
-                    header(detail.commit)
-                    Divider()
-                    ScrollView([.vertical, .horizontal]) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(detail.text)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .textSelection(.enabled)
-                                .fixedSize(horizontal: true, vertical: true)
-                            if detail.truncated {
-                                Text("The patch is longer than \(Patch.lineLimit) lines; the rest is not shown.")
-                                    .font(.callout)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-            } else {
-                ProgressView()
-                    .controlSize(.small)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .background(Color(nsColor: .textBackgroundColor))
-    }
-
-    private func header(_ commit: Commit) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(commit.subject)
-                .font(.headline)
-                .textSelection(.enabled)
-                .lineLimit(2)
-            HStack(spacing: 8) {
-                Text(commit.author)
-                Text(commit.date.formatted(date: .abbreviated, time: .shortened))
-                if commit.parents.count > 1 {
-                    Text("merge of \(commit.parents.count)")
-                }
-                Spacer()
-                Button {
-                    model.copy(commit.hash)
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(commit.shortHash).font(.callout.monospaced())
-                        Image(systemName: "doc.on.doc").font(.caption)
-                    }
-                }
-                .buttonStyle(.plain)
-                .help("Copy the full hash")
-            }
-            .font(.callout)
-            .foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.bar)
     }
 }
 
