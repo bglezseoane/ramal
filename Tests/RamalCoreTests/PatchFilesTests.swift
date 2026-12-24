@@ -95,6 +95,25 @@ import Testing
         #expect(files[0].added == 1 && files[0].removed == 1)
     }
 
+    @Test func readsTheCombinedPatchOfAMerge() {
+        let patch = """
+        diff --cc file.txt
+        index 1111111,2222222..3333333
+        --- a/file.txt
+        +++ b/file.txt
+        @@@ -1,2 -1,2 +1,3 @@@
+          base
+         +ours
+        + theirs
+        diff --cc only name.txt
+        index 1111111,2222222..3333333
+
+        """
+        let files = PatchFiles.parse(patch)
+        #expect(files.map(\.path) == ["file.txt", "only name.txt"])
+        #expect(files[0].text.hasPrefix("@@@ -1,2"))
+    }
+
     @Test func emptyPatchHasNoFiles() {
         #expect(PatchFiles.parse("").isEmpty)
         #expect(PatchFiles.parse(" a.txt | 2 +-\n").isEmpty)
