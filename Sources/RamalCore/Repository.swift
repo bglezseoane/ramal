@@ -52,8 +52,14 @@ public struct Repository: Hashable, Sendable {
     /// Summary and patch of a commit, as plain text.
     public func show(_ hash: String) async throws -> String {
         // `--no-color`: a user's `color.diff=always` outranks `color.ui=never`.
-        try await Git.run(["show", "--no-show-signature", "--no-color", "--format=", "--stat", "--patch", hash, "--"], in: url)
+        try await Git.run(
+            ["show", "--no-show-signature", "--no-color", "--format=", "--stat", "--patch"] + Repository.patchShape + [hash, "--"],
+            in: url)
     }
+
+    /// Keeps a patch in the shape `PatchFiles` reads, whatever `diff.noprefix`,
+    /// `diff.mnemonicPrefix` or `diff.submodule` say.
+    static let patchShape = ["--src-prefix=a/", "--dst-prefix=b/", "--submodule=short"]
 
     /// Number of commits reachable from a local branch and from no other
     /// branch, local or remote: what deleting it would lose.
@@ -111,7 +117,7 @@ public struct Repository: Hashable, Sendable {
             else { return "A binary or very large file: its content is not shown." }
             return Changes.patch(ofNew: text)
         }
-        var arguments = ["diff", "--no-color", "--no-ext-diff", "-M"]
+        var arguments = ["diff", "--no-color", "--no-ext-diff", "-M"] + Repository.patchShape
         if staged {
             // Before the first commit there is no HEAD to compare with, only the empty tree.
             arguments += ["--cached", await hasHead() ? "HEAD" : "4b825dc642cb6eb9a060e54bf8d69288fbee4904"]
@@ -119,7 +125,7 @@ public struct Repository: Hashable, Sendable {
         // Only the index knows where a renamed file comes from.
         let paths = staged ? [file.originalPath, file.path].compactMap { $0 } : [file.path]
         do {
-            return try await Git.run(arguments + ["--"] + paths, in: url)
+            return try await Git.run(arguments + ["--"] + GitOperation.literal(paths), in: url)
         } catch {
             return error.localizedDescription
         }

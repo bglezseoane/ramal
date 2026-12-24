@@ -71,9 +71,9 @@ extension Sandbox {
         let zeros = String(repeating: "0", count: 40)
         let file = Conflicts.parse("u UD N... 100644 100644 000000 100644 a b \(zeros) -odd name.txt\0")[0]
         #expect(file.resolution(taking: .ours).map(\.arguments)
-            == [["checkout", "--ours", "--", "-odd name.txt"], ["add", "--", "-odd name.txt"]])
-        #expect(file.resolution(taking: .theirs).map(\.arguments) == [["rm", "--quiet", "--", "-odd name.txt"]])
-        #expect(GitOperation.restoreConflict(path: "a b").arguments == ["checkout", "--merge", "--", "a b"])
+            == [["checkout", "--ours", "--", ":(literal)-odd name.txt"], ["add", "--", ":(literal)-odd name.txt"]])
+        #expect(file.resolution(taking: .theirs).map(\.arguments) == [["rm", "--quiet", "--", ":(literal)-odd name.txt"]])
+        #expect(GitOperation.restoreConflict(path: "a b").arguments == ["checkout", "--merge", "--", ":(literal)a b"])
     }
 
     @Test func sidesAreNamedByWhatTheyAre() {

@@ -10,11 +10,11 @@ extension Sandbox {
 
 @Suite struct CommitOperationTests {
     @Test func argumentsOfTheNewOperations() {
-        #expect(GitOperation.stage(paths: ["a b.txt", "c"]).arguments == ["add", "--", "a b.txt", "c"])
-        #expect(GitOperation.stageAll.arguments == ["add", "--all"])
-        #expect(GitOperation.unstage(paths: ["a"], hasHead: true).arguments == ["restore", "--staged", "--", "a"])
-        #expect(GitOperation.unstage(paths: ["a"], hasHead: false).arguments == ["rm", "--cached", "-r", "--quiet", "--", "a"])
-        #expect(GitOperation.discard(paths: ["a"]).arguments == ["restore", "--worktree", "--", "a"])
+        #expect(GitOperation.stage(paths: ["a b.txt", "c"]).arguments == ["add", "--", ":(literal)a b.txt", ":(literal)c"])
+        #expect(GitOperation.unstage(paths: ["a"], hasHead: true).arguments == ["restore", "--staged", "--", ":(literal)a"])
+        #expect(GitOperation.unstage(paths: ["a"], hasHead: false).arguments
+            == ["rm", "--cached", "-r", "-f", "--quiet", "--", ":(literal)a"])
+        #expect(GitOperation.discard(paths: ["a"]).arguments == ["restore", "--worktree", "--", ":(literal)a"])
         #expect(GitOperation.commit(message: "-x", amend: false).arguments == ["commit", "--message=-x"])
         #expect(GitOperation.commit(message: "m", amend: true).arguments == ["commit", "--amend", "--message=m"])
     }
@@ -106,14 +106,84 @@ extension Sandbox {
         #expect(file.staged == .modified && file.unstaged == nil)
     }
 
-    @Test func stageAllTakesUntrackedAndDeleted() async throws {
+    @Test func stagingTakesUntrackedAndDeleted() async throws {
         let box = try await Sandbox()
         try await box.commit("base", file: "gone.txt")
         try FileManager.default.removeItem(at: box.work.appendingPathComponent("gone.txt"))
         try box.write("new\n", to: "new.txt")
-        try await box.repo.run(.stageAll)
+        try await box.repo.run(.stage(paths: ["gone.txt", "new.txt"]))
         let files = try await box.repo.changes()
         #expect(files.map(\.staged) == [.deleted, .added])
         #expect(files.allSatisfy { $0.unstaged == nil })
+    }
+
+    /// Git reads a pathspec as a pattern: `[ab].txt` would also be `a.txt`.
+    @Test func namesAreNotReadAsPatterns() async throws {
+        let box = try await Sandbox()
+        try box.write("a\n", to: "a.txt")
+        try box.write("x\n", to: "x.txt")
+        try box.write("pattern\n", to: "[ab].txt")
+        try box.write("magic\n", to: ":!x.txt")
+        try await Git.run(["add", "--all"], in: box.work)
+        try await Git.run(["commit", "-m", "base"], in: box.work)
+        for file in ["a.txt", "x.txt", "[ab].txt", ":!x.txt"] { try box.write("changed\n", to: file) }
+
+        try await box.repo.run(.discard(paths: ["[ab].txt", ":!x.txt"]))
+        #expect(try box.read("[ab].txt") == "pattern\n")
+        #expect(try box.read(":!x.txt") == "magic\n")
+        #expect(try box.read("a.txt") == "changed\n")
+        #expect(try box.read("x.txt") == "changed\n")
+
+        try box.write("changed\n", to: "[ab].txt")
+        try await box.repo.run(.stage(paths: ["[ab].txt"]))
+        var files = try await box.repo.changes()
+        #expect(files.filter { $0.staged != nil }.map(\.path) == ["[ab].txt"])
+        try await box.repo.run(.stage(paths: ["a.txt"]))
+        try await box.repo.run(.unstage(paths: ["[ab].txt"], hasHead: true))
+        files = try await box.repo.changes()
+        #expect(files.filter { $0.staged != nil }.map(\.path) == ["a.txt"])
+    }
+
+    @Test func unstagesAFileEditedAfterStagingBeforeTheFirstCommit() async throws {
+        let box = try await Sandbox()
+        try box.write("first\n", to: "file.txt")
+        try await box.repo.run(.stage(paths: ["file.txt"]))
+        try box.write("first\nsecond\n", to: "file.txt")
+        try await box.repo.run(.unstage(paths: ["file.txt"], hasHead: false))
+        let file = try #require(try await box.repo.changes().first)
+        #expect(file.staged == nil && file.unstaged == .untracked)
+        #expect(try box.read("file.txt") == "first\nsecond\n")
+    }
+
+    /// `git add -N`: git knows the path but holds none of its content, so
+    /// restoring it from the index would empty the file.
+    @Test func aFileMeantToBeAddedIsForgottenNotEmptied() async throws {
+        let box = try await Sandbox()
+        try await box.commit("base")
+        try box.write("precious\n", to: "new.txt")
+        try await Git.run(["add", "-N", "new.txt"], in: box.work)
+        var file = try #require(try await box.repo.changes().first)
+        #expect(file.staged == nil && file.unstaged == .added)
+        #expect(file.hasNoCopyInGit)
+        try await box.repo.run(.unstage(paths: ["new.txt"], hasHead: false))
+        file = try #require(try await box.repo.changes().first)
+        #expect(file.unstaged == .untracked && file.hasNoCopyInGit)
+        #expect(try box.read("new.txt") == "precious\n")
+    }
+
+    @Test func aChangedFileHasACopyInGit() {
+        let files = Changes.parse("1 .M N... 100644 100644 100644 a b edited.txt\01 AM N... 000000 100644 100644 a b new.txt\0")
+        #expect(files.map(\.hasNoCopyInGit) == [false, false])
+    }
+
+    @Test func patchNamesSurviveTheUsersDiffSettings() async throws {
+        let box = try await Sandbox()
+        try await box.commit("base", file: "one.txt", content: "one\n")
+        try await Git.run(["config", "diff.noprefix", "true"], in: box.work)
+        try box.write("one\nmore\n", to: "one.txt")
+        let file = try #require(try await box.repo.changes().first)
+        #expect(await box.repo.diff(of: file, staged: false).contains("+++ b/one.txt"))
+        try await Git.run(["commit", "-am", "more"], in: box.work)
+        #expect(PatchFiles.parse(try await box.repo.show("HEAD")).map(\.path) == ["one.txt"])
     }
 }

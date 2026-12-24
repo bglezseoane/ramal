@@ -35,11 +35,10 @@ public enum GitOperation: Hashable, Sendable {
     case takeSide(ConflictSide, path: String)
     /// Stages paths: for a conflicted one, that marks it resolved.
     case stage(paths: [String])
-    /// Stages every change, untracked and deleted files included.
-    case stageAll
     /// Takes paths out of the index, leaving the working files alone.
     /// `hasHead` is false before the first commit, when there is no commit
-    /// to restore the index from.
+    /// to restore the index from; it also makes git forget a path that was
+    /// only meant to be added (`git add -N`).
     case unstage(paths: [String], hasHead: Bool)
     /// Throws away what is not staged in tracked paths.
     case discard(paths: [String])
@@ -53,22 +52,22 @@ public enum GitOperation: Hashable, Sendable {
     public var arguments: [String] {
         switch self {
         case .takeSide(let side, let path):
-            return ["checkout", side == .ours ? "--ours" : "--theirs", "--", path]
+            return ["checkout", side == .ours ? "--ours" : "--theirs", "--"] + GitOperation.literal([path])
         case .stage(let paths):
-            return ["add", "--"] + paths
-        case .stageAll:
-            return ["add", "--all"]
+            return ["add", "--"] + GitOperation.literal(paths)
         case .unstage(let paths, let hasHead):
-            return (hasHead ? ["restore", "--staged", "--"] : ["rm", "--cached", "-r", "--quiet", "--"]) + paths
+            // `-f`: without it git refuses a file edited since it was staged. Only the index changes.
+            return (hasHead ? ["restore", "--staged", "--"] : ["rm", "--cached", "-r", "-f", "--quiet", "--"])
+                + GitOperation.literal(paths)
         case .discard(let paths):
-            return ["restore", "--worktree", "--"] + paths
+            return ["restore", "--worktree", "--"] + GitOperation.literal(paths)
         case .commit(let message, let amend):
             // One argument, so a message that starts with a dash is not read as an option.
             return ["commit"] + (amend ? ["--amend"] : []) + ["--message=" + message]
         case .remove(let path):
-            return ["rm", "--quiet", "--", path]
+            return ["rm", "--quiet", "--"] + GitOperation.literal([path])
         case .restoreConflict(let path):
-            return ["checkout", "--merge", "--", path]
+            return ["checkout", "--merge", "--"] + GitOperation.literal([path])
         case .checkout(let branch):
             return ["switch", branch]
         case .checkoutRemote(let branch):
@@ -128,6 +127,13 @@ public enum GitOperation: Hashable, Sendable {
         case .continueRevert:
             return ["revert", "--continue"]
         }
+    }
+
+    /// Paths as git must read them: as names. Left alone, `[ab].txt` is a
+    /// pattern that also matches `a.txt`, and `:!x` means everything but `x`,
+    /// even after `--`.
+    static func literal(_ paths: [String]) -> [String] {
+        paths.map { ":(literal)" + $0 }
     }
 
     /// Whether the command talks to a remote.

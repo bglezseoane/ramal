@@ -16,6 +16,13 @@ public struct ChangedFile: Identifiable, Hashable, Sendable {
 
     public var id: String { path }
 
+    /// Whether the working file is the only copy of its content: git does
+    /// not track it, or was only told it will be added (`git add -N`).
+    /// Discarding such a file cannot restore anything; it removes the file.
+    public var hasNoCopyInGit: Bool {
+        staged == nil && (unstaged == .untracked || unstaged == .added)
+    }
+
     public func title(of kind: Kind) -> String {
         switch kind {
         case .modified: return "modified"
