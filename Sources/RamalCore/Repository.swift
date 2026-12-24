@@ -174,7 +174,22 @@ public struct Repository: Hashable, Sendable {
         try await Git.run(["clone", "--", remote, destination.path], in: nil, network: true)
     }
 
-    private func hasHead() async -> Bool {
+    /// Whether there is a commit checked out: false in a repository without commits.
+    public func hasHead() async -> Bool {
         (try? await Git.run(["rev-parse", "--quiet", "--verify", "HEAD^{commit}"], in: url)) != nil
+    }
+
+    /// The full message of a commit, without the newlines git ends it with.
+    public func message(of revision: String) async throws -> String {
+        let output = try await Git.run(["log", "--no-show-signature", "-1", "--format=%B", revision, "--"], in: url)
+        return String(output.reversed().drop(while: \.isNewline).reversed())
+    }
+
+    /// Moves working files or folders to the Trash, where they can be
+    /// recovered. Stops at the first one that cannot be moved.
+    public func trash(_ paths: [String]) throws {
+        for path in paths {
+            try FileManager.default.trashItem(at: url.appendingPathComponent(path), resultingItemURL: nil)
+        }
     }
 }

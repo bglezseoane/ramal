@@ -33,8 +33,18 @@ public enum GitOperation: Hashable, Sendable {
     case continueRevert
     /// Replaces a conflicted file with one side's version. Does not stage it.
     case takeSide(ConflictSide, path: String)
-    /// Stages a path: for a conflicted one, that marks it resolved.
-    case stage(path: String)
+    /// Stages paths: for a conflicted one, that marks it resolved.
+    case stage(paths: [String])
+    /// Stages every change, untracked and deleted files included.
+    case stageAll
+    /// Takes paths out of the index, leaving the working files alone.
+    /// `hasHead` is false before the first commit, when there is no commit
+    /// to restore the index from.
+    case unstage(paths: [String], hasHead: Bool)
+    /// Throws away what is not staged in tracked paths.
+    case discard(paths: [String])
+    /// Commits what is staged. `amend` replaces the last commit instead.
+    case commit(message: String, amend: Bool)
     /// Resolves a conflicted path by deleting it.
     case remove(path: String)
     /// Puts a resolved path back in conflict, markers and all.
@@ -44,8 +54,17 @@ public enum GitOperation: Hashable, Sendable {
         switch self {
         case .takeSide(let side, let path):
             return ["checkout", side == .ours ? "--ours" : "--theirs", "--", path]
-        case .stage(let path):
-            return ["add", "--", path]
+        case .stage(let paths):
+            return ["add", "--"] + paths
+        case .stageAll:
+            return ["add", "--all"]
+        case .unstage(let paths, let hasHead):
+            return (hasHead ? ["restore", "--staged", "--"] : ["rm", "--cached", "-r", "--quiet", "--"]) + paths
+        case .discard(let paths):
+            return ["restore", "--worktree", "--"] + paths
+        case .commit(let message, let amend):
+            // One argument, so a message that starts with a dash is not read as an option.
+            return ["commit"] + (amend ? ["--amend"] : []) + ["--message=" + message]
         case .remove(let path):
             return ["rm", "--quiet", "--", path]
         case .restoreConflict(let path):

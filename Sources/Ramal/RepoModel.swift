@@ -578,13 +578,13 @@ final class RepoModel {
     func markResolved(_ file: ConflictFile) {
         let blocks = repository.conflictText(of: file).map { ConflictDocument.parse($0).blocks.count } ?? 0
         guard blocks > 0 else {
-            run([.stage(path: file.path)], label: "Resolving \(file.path)")
+            run([.stage(paths: [file.path])], label: "Resolving \(file.path)")
             return
         }
         confirmation = Confirmation(
             title: "Mark “\(file.path)” as resolved?",
             message: "It still has \(blocks == 1 ? "1 conflict block" : "\(blocks) conflict blocks") with the markers git wrote. They would stay in the file as they are.",
-            action: "Mark Resolved", label: "Resolving \(file.path)", operations: [.stage(path: file.path)])
+            action: "Mark Resolved", label: "Resolving \(file.path)", operations: [.stage(paths: [file.path])])
     }
 
     /// Picks a side for a block; picking it again takes the choice back.
@@ -605,7 +605,7 @@ final class RepoModel {
             loadConflictDocument()
             return
         }
-        run([.stage(path: file.path)], label: "Resolving \(file.path)")
+        run([.stage(paths: [file.path])], label: "Resolving \(file.path)")
     }
 
     func restoreConflict(_ path: String) {

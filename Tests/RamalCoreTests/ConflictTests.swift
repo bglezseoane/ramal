@@ -165,7 +165,7 @@ extension Sandbox {
 
         let resolved = try #require(document.resolved([.both]))
         try box.repo.writeResolved(resolved, to: file.path, replacing: text)
-        try await box.repo.run(.stage(path: file.path))
+        try await box.repo.run(.stage(paths: [file.path]))
         #expect(try box.read("file.txt") == "ours\ntheirs\n")
         #expect(try await box.repo.conflicts().isEmpty)
         try await box.repo.run(.continueMerge)

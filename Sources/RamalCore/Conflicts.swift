@@ -60,7 +60,7 @@ public struct ConflictFile: Identifiable, Hashable, Sendable {
     /// Resolves the whole file with one side: its version, or no file at all
     /// when that side does not have it.
     public func resolution(taking side: ConflictSide) -> [GitOperation] {
-        has(side) ? [.takeSide(side, path: path), .stage(path: path)] : [.remove(path: path)]
+        has(side) ? [.takeSide(side, path: path), .stage(paths: [path])] : [.remove(path: path)]
     }
 }
 

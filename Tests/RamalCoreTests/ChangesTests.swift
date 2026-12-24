@@ -74,7 +74,7 @@ extension Sandbox {
         let box = try await Sandbox()
         try await box.commit("base", file: "file.txt", content: "one\ntwo\n")
         try box.write("one\ntwo\nstaged\n", to: "file.txt")
-        try await box.repo.run(.stage(path: "file.txt"))
+        try await box.repo.run(.stage(paths: ["file.txt"]))
         try box.write("one\ntwo\nstaged\nunstaged\n", to: "file.txt")
         let file = try #require(try await box.repo.changes().first)
         #expect(file.staged == .modified && file.unstaged == .modified)
@@ -106,7 +106,7 @@ extension Sandbox {
     @Test func diffWorksBeforeTheFirstCommit() async throws {
         let box = try await Sandbox()
         try box.write("first\n", to: "file.txt")
-        try await box.repo.run(.stage(path: "file.txt"))
+        try await box.repo.run(.stage(paths: ["file.txt"]))
         let file = try #require(try await box.repo.changes().first)
         #expect(file.staged == .added)
         #expect(await box.repo.diff(of: file, staged: true).contains("+first"))
